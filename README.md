@@ -214,6 +214,10 @@ OpenAI is never called. Everything runs in a temporary copy, so a demo in
 progress in `audio/`, `output/` or `public/` isn't touched. If a full-pipeline
 check fails, that copy is kept and its path printed so you can watch the video.
 
+GitHub runs the same tests on every pull request
+(`.github/workflows/test.yml`). If they fail there, the video is attached to
+the run as `failed-test-video`.
+
 ## Directory guide
 
 - `config/` — per-environment settings (base URL, storageState path). No secrets committed.
