@@ -137,6 +137,7 @@ sync with each other.
 | `voice`      | `alloy` — any OpenAI TTS voice name |
 | `viewport`   | the env's `config/<env>.json` viewport | 
 | `musicPath`  | auto-detects a single `.mp3`/`.wav`/`.m4a` in `assets/`, or silence if none |
+| `musicVolume` | `"standard"` — how far below the narration the music plays: `"quieter"`, `"standard"`, `"louder"`, or a number of decibels (see below) |
 | `userAgent`  | the env's `config/<env>.json` `userAgent`, or a real desktop Chrome UA (built from the actual bundled Chromium version, not a hardcoded string) |
 | `background` | a built-in dark gradient |
 | `padding`    | `96` (px inset around the footage on the output canvas) |
@@ -175,6 +176,15 @@ one track (say, `chill.mp3` and `techno.mp3` for different demos):
 - **set to `null`** — explicitly no music for this demo, silence, and
   skip auto-detection (so having other demos' tracks sitting in `assets/`
   doesn't accidentally pull one in)
+
+`npm run render` measures how loud the music and the narration are, then sets
+the music a fixed distance below the voice, so a loud track and a soft one end
+up at about the same level. `musicVolume` sets that distance: `"standard"` is
+20 decibels, `"quieter"` 26 and `"louder"` 14. A number sets it exactly, and
+higher is quieter. A track is never played louder than the original file.
+Unlike the rest of this table, it's read from the step list at render time, so
+after changing it you only need `npm run render`.
+
 `capture.ts` also writes back whichever viewport it actually used, so the
 Remotion composition is always sized to match the real recording rather than
 a value that has to be kept in sync by hand.
@@ -220,7 +230,8 @@ line up with what happens on screen, and the cursor has to land on its
 target, even with a slow page load, a button that's slow to enable, and a
 field that never stops moving. It also checks that text is typed at a readable
 speed and ends up right in different kinds of field, that captions don't cover
-the footage, that a failed narration run
+the footage, that music plays the set distance below the voice, that a failed
+narration run
 leaves the previous one intact, that unchanged narration is reused, that two
 demos made at the same time stay separate, and that out-of-date narration or
 footage is refused.
@@ -242,6 +253,7 @@ the run as `failed-test-video`.
 - `scripts/preview-script.ts` — free, instant narration script preview (no API/browser calls) for reviewing a step list before running the real pipeline.
 - `scripts/tts.ts` — narration generation + timing measurement.
 - `scripts/capture.ts` — Playwright runner, paced to narration timing.
+- `scripts/music.ts` — how loud the music plays, given the track and narration; `scripts/music-volume.ts` runs it for `npm run render`.
 - `scripts/typing.ts` — how fast `fill` steps type.
 - `remotion/` — compositing project; imports the *real* captured video as background.
 - `output/` — gitignored; one folder per demo with everything generated for it.

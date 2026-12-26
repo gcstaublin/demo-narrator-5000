@@ -5,10 +5,12 @@
 # via staticFile(). Also writes <demo folder>/render-props.json: timing.json
 # plus what was staged, passed to the composition as its props.
 #
-# Called by scripts/render.sh with the demo's folder, e.g. output/my-demo.
+# Called by scripts/render.sh with the demo's folder and step list, e.g.
+# output/my-demo steps/my-demo.json.
 set -euo pipefail
 
 DEMO_DIR="$1"
+STEP_FILE="$2"
 PUBLIC="$DEMO_DIR/public"
 # For the inline node scripts below. Reading paths from the environment
 # keeps file names with quotes or spaces from breaking the JavaScript.
@@ -106,6 +108,9 @@ else
   fi
 fi
 
+# How loud to play it, from meta.musicVolume and how loud it and the narration are.
+MUSIC_GAIN=$(tsx scripts/music-volume.ts "$STEP_FILE" "$TIMING" "$PUBLIC/music-track.mp3")
+
 # meta.background (resolved by tts.ts into timing.json) is a single string
 # with three meanings, mirroring meta.musicPath's resolution above:
 #   - key absent, or set but not an existing file -> treated as a CSS value
@@ -151,6 +156,7 @@ node -e "
   const t = JSON.parse(fs.readFileSync(process.env.TIMING, 'utf-8'));
   t.backgroundImageStaged = ${BACKGROUND_IMAGE_STAGED};
   t.logoStaged = ${LOGO_STAGED};
+  t.musicGain = ${MUSIC_GAIN};
   fs.writeFileSync(process.env.RENDER_PROPS, JSON.stringify(t, null, 2));
 "
 

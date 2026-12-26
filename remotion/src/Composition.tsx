@@ -120,7 +120,7 @@ export const DemoComposite: React.FC<Timing> = (timing) => {
 
       {/* Also spans the full video, unlike narration, so it doesn't cut in
           abruptly right as the demo footage starts. */}
-      <Audio src={staticFile("music-track.mp3")} volume={0.08} loop />
+      <Audio src={staticFile("music-track.mp3")} volume={timing.musicGain ?? 0} loop />
 
       {introTitle && (
         <Sequence from={0} durationInFrames={introFrames} name="intro-card">

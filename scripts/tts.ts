@@ -76,6 +76,9 @@ type Meta = {
   // null (key explicitly set) -> no music, don't auto-detect either
   // string -> use that exact file
   musicPath?: string | null;
+  // Not read by this script — render reads it straight from the step list,
+  // see scripts/music-volume.ts. "quieter", "standard", "louder" or a number.
+  musicVolume?: string | number;
   userAgent?: string;
   // Screen-Studio-style frame around the real footage — see
   // remotion/src/Composition.tsx and README.md's meta table for the

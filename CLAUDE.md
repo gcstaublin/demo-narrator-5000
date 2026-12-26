@@ -26,6 +26,11 @@ README tables themselves.
    OpenAI's TTS docs if this list looks stale.
 3. **Backing music.** None, an existing track in `assets/`, or a new file
    the user provides. Never assume silence or auto-detect without asking.
+   If they want music, also ask how loud it should be next to the voice
+   (`meta.musicVolume`): **standard** (the default, well below the voice),
+   **quieter** or **louder**. Tracks are balanced against the narration
+   automatically, so a loud track doesn't need "quieter" to compensate. If
+   they change their mind after watching, only `npm run render` is needed.
 4. **The actual test scenario.** Never invent the route/flow/steps
    yourself — ask what the user specifically wants demoed. If a step in
    that scenario depends on external/asynchronous latency rather than
@@ -70,7 +75,8 @@ README tables themselves.
    list.
 
 All seven map directly onto fields the tool already supports per-demo
-(`meta.viewport`, `meta.voice`, `meta.musicPath`, `meta.captions`,
+(`meta.viewport`, `meta.voice`, `meta.musicPath`/`musicVolume`,
+`meta.captions`,
 `meta.padding`/`cornerRadius`/`shadow`/`background`,
 `meta.introTitle`/`introSubtitle`/`outroTitle`/`outroSubtitle`/`logoPath`,
 and the step list itself) — see README.md's "Per-demo config (meta)"

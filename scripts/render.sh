@@ -12,9 +12,10 @@ if [ $# -lt 1 ] || [[ "$1" == -* ]]; then
 fi
 
 # Must match demoPaths() in scripts/demo-paths.ts.
-DEMO_DIR="output/$(basename "$1" .json)"
+STEP_FILE="$1"
+DEMO_DIR="output/$(basename "$STEP_FILE" .json)"
 shift
 
-bash scripts/prepare-assets.sh "$DEMO_DIR"
+bash scripts/prepare-assets.sh "$DEMO_DIR" "$STEP_FILE"
 remotion render remotion/src/index.ts DemoVideo "$DEMO_DIR/final.mp4" \
   --props="$DEMO_DIR/render-props.json" --public-dir="$DEMO_DIR/public" "$@"

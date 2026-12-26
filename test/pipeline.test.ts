@@ -9,7 +9,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { scheduleCaption, splitCaption } from "../remotion/src/captions";
-import { type Rgb, Workspace, colorOverTime, findClip, readAudio, startServer, writeImage } from "./helpers";
+import { musicGapDb, musicVolume } from "../scripts/music";
+import { AUDIO_RATE, type Rgb, Workspace, colorOverTime, findClip, readAudio, startServer, writeImage, writeNoise } from "./helpers";
 
 const VIEWPORT = { width: 800, height: 600 };
 const FPS = 30;
@@ -72,7 +73,7 @@ const OTHER_DEMO = {
     env: "test",
     viewport: VIEWPORT,
     padding: PADDING,
-    musicPath: null,
+    musicPath: "assets/soft.wav",
     background: "assets/green background.png",
     captions: true,
   },
@@ -123,6 +124,7 @@ describe("full pipeline", () => {
   let server: Awaited<ReturnType<typeof startServer>>;
   let timing: any;
   let clicks: number[];
+  let louderGain: number;
   let failed = false;
 
   const check = (name: string, fn: () => void) =>
@@ -143,6 +145,9 @@ describe("full pipeline", () => {
     ws.write("steps/demo.json", DEMO);
     ws.write("steps/other.json", OTHER_DEMO);
     writeImage(ws.path("assets/green background.png"), "0x00ff00");
+    // Much softer than the narration, so a fixed volume would leave it too quiet.
+    writeNoise(ws.path("assets/soft.wav"), 0.2, 30);
+    const musicGain = () => JSON.parse(fs.readFileSync(ws.path("output/other/render-props.json"), "utf-8")).musicGain;
     const scale = `--scale=${RENDER_SCALE}`;
     for (const [script, ...args] of [
       ["tts", "steps/demo.json"],
@@ -154,8 +159,15 @@ describe("full pipeline", () => {
       ["render", "steps/other.json", scale, "--frames=0-1"],
       ["render", "steps/other.json", scale],
     ]) {
+      // Changed after capture, to show that this only takes a new render.
+      const trial = args.includes("--frames=0-1");
+      if (trial) ws.write("steps/other.json", { ...OTHER_DEMO, meta: { ...OTHER_DEMO.meta, musicVolume: "louder" } });
       const { code, output } = await ws.run(script, args);
       assert.equal(code, 0, `npm run ${script} ${args.join(" ")} failed:\n${output.slice(-3000)}`);
+      if (trial) {
+        louderGain = musicGain();
+        ws.write("steps/other.json", OTHER_DEMO);
+      }
       if (script === "capture") {
         // Compared exactly, as Linux's bash does when render checks this.
         // macOS's bash only looks at whole seconds, which would hide it.
@@ -240,6 +252,22 @@ describe("full pipeline", () => {
     });
   });
 
+  check("music plays the set distance below the narration", () => {
+    const level = (samples: Float32Array) =>
+      10 * Math.log10(samples.reduce((sum, v) => sum + v * v, 0) / samples.length);
+    const last = ws.timing("other").steps.at(-1);
+    const track = readAudio(ws.path("output/other/final.mp4"));
+    // Only music is left once the last clip has ended.
+    const afterVoice = track.subarray(Math.ceil((last.actualStartSec + last.durationSec + 0.2) * AUDIO_RATE));
+    assert.ok(afterVoice.length > AUDIO_RATE / 2, "too little music left to measure");
+    const gap = level(readAudio(ws.path(last.audioFile))) - level(afterVoice);
+    assert.ok(Math.abs(gap - 20) < 1.5, `music is ${gap.toFixed(1)} dB below the narration, not 20`);
+
+    const { musicGain } = JSON.parse(fs.readFileSync(ws.path("output/other/render-props.json"), "utf-8"));
+    const change = 20 * Math.log10(louderGain / musicGain);
+    assert.ok(Math.abs(change - 6) < 0.1, `"louder" raised it by ${change.toFixed(1)} dB, not 6`);
+  });
+
   check("two demos made at the same time stay separate", () => {
     const video = ws.path("output/other/final.mp4");
     const track = readAudio(video);
@@ -254,6 +282,38 @@ describe("full pipeline", () => {
     const corner = (demo: string) => colorOverTime(ws.path(`output/${demo}/final.mp4`), 20, 20, 10, 1)[0];
     assert.ok(near(corner("other"), [0, 255, 0]), `other: background is ${corner("other")}`);
     assert.ok(near(corner("demo"), [43, 46, 54]), `demo: background is ${corner("demo")}`);
+  });
+});
+
+describe("music volume", () => {
+  test("loud and soft tracks end up equally loud, but are never boosted", (t) => {
+    const ws = new Workspace();
+    t.after(() => ws.remove());
+    const noise = (name: string, amplitude: number, seconds = 3) => {
+      writeNoise(ws.path(name), amplitude, seconds);
+      return ws.path(name);
+    };
+    const voice = [noise("voice1.wav", 0.5), noise("voice2.wav", 0.5)];
+    const near = (actual: number, expected: number, what: string) =>
+      assert.ok(Math.abs(actual / expected - 1) < 0.05, `${what}: ${actual}, not ${expected}`);
+    // A track as loud as the voice needs a tenth of its volume to be 20 dB
+    // below it, one half as loud needs twice that, and so on.
+    near(musicVolume(noise("same.wav", 0.5), voice, 20), 0.1, "same loudness");
+    near(musicVolume(noise("soft.wav", 0.25), voice, 20), 0.2, "softer track");
+    near(musicVolume(noise("same2.wav", 0.5), voice, 26), 0.05, "bigger gap");
+    assert.equal(musicVolume(noise("faint.wav", 0.01), voice, 20), 1);
+    assert.equal(musicVolume(noise("silent.wav", 0), voice, 20), 0);
+    // Nothing to measure against, so a typical voice stands in.
+    const typical = musicVolume(ws.path("same.wav"), [], 20);
+    assert.ok(typical > 0 && typical < 0.5, `without narration: ${typical}`);
+    assert.equal(musicVolume(ws.path("same.wav"), [noise("short.wav", 0.5, 0.1)], 20), typical);
+  });
+
+  test("the setting takes a name or a number, and rejects anything else", () => {
+    assert.deepEqual([undefined, null, "standard", "quieter", "louder", 30, 0].map(musicGapDb), [20, 20, 20, 26, 14, 30, 0]);
+    for (const bad of ["loud", "", "20", -5, NaN, true, "toString"]) {
+      assert.throws(() => musicGapDb(bad), /meta\.musicVolume must be "quieter", "standard", "louder"/, String(bad));
+    }
   });
 });
 
