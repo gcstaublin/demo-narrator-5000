@@ -1,18 +1,26 @@
 # demo-narrator-5000
 
-Turns a plain-English "step list" into a narrated, branded demo video of your
+Describe a demo in plain English and get back a narrated, branded video of your
 *actual* product UI — no synthetic recreation, no manual screen recording.
 
-Pipeline: **step list → TTS narration + timing → Playwright capture (paced to
-narration) → Remotion composite (real footage + voiceover + music + captions) → MP4**
+Pipeline: **your description → step list, written by Claude Code and rehearsed →
+TTS narration + timing → Playwright capture (paced to narration) → Remotion
+composite (real footage + voiceover + music + captions) → MP4**
 
 [![Watch a narrated demo](docs/demo-thumbnail.jpg)](https://youtu.be/n7sWLkSmlEE)
 
+*Made with this tool from a plain-English request: buy a backpack and a fleece
+jacket on Swag Labs, a public practice store. Claude Code wrote the steps and
+narration, and every step was tested on the site.*
+
 ## How it works
 
-You provide a target URL, a list of actions to run against it (click here,
-type this, scroll there), and a line of narration for each one describing
-what's happening. From there:
+You say what the demo should show, such as "add a backpack to the cart and check
+out". [Claude Code](https://claude.com/claude-code) asks how the video should
+look and sound, visits the site, and writes a **step list**: each action to take
+(click here, type this, scroll there) and the narration to go with it. It
+rehearses the steps to make sure they work, then shows you the script. Once you
+approve it:
 
 1. **Narration comes first.** Each step's narration text is sent to OpenAI's
    TTS API, which generates a spoken audio clip for it. Every clip is timed
@@ -33,7 +41,9 @@ anyone manually recording a screen or hand-timing a voiceover to it.
 
 ## Prerequisites / setup checklist
 
-- [ ] Node.js 18+
+- [ ] [Claude Code](https://claude.com/claude-code), to make demos from a
+      description. Not needed if you write step lists by hand.
+- [ ] Node.js 20+
 - [ ] `npm install` in this directory (installs Playwright, Remotion, ffmpeg wrapper, etc.)
 - [ ] `npx playwright install chromium`
 - [ ] `ffmpeg` installed and on PATH (`brew install ffmpeg` / `apt install ffmpeg`)
@@ -62,24 +72,24 @@ asks how you want it to look and sound, visits the site to work out the steps,
 rehearses them, and shows you the script before anything is paid for. See
 [Rehearsing](#rehearsing).
 
-The commands behind it:
+The commands behind it, where `steps/my-demo.json` stands for your own step list:
 
 ```bash
 # (optional, free) Rehearse the steps on a test site
-npm run check -- steps/example-flow.json
+npm run check -- steps/my-demo.json
 
 # 0. (optional, free, instant) Preview the narration script before
 #    spending anything on TTS/capture/render
-npm run preview -- steps/example-flow.json
+npm run preview -- steps/my-demo.json
 
 # 1. Generate narration audio + timing from a step list
-npm run tts -- steps/example-flow.json
+npm run tts -- steps/my-demo.json
 
 # 2. Capture the real UI, paced to match narration timing
-npm run capture -- steps/example-flow.json --env staging
+npm run capture -- steps/my-demo.json
 
 # 3. Composite: real footage + voiceover + music + captions -> final MP4
-npm run render -- steps/example-flow.json
+npm run render -- steps/my-demo.json
 ```
 
 `npm run preview` reads only the step list JSON — no OpenAI/Playwright/
@@ -88,8 +98,10 @@ rough duration estimate, so you can sanity-check the whole script before
 running anything that costs time or money.
 
 The finished video lands in `output/<demo>/final.mp4`, where `<demo>` is the
-step list's file name: `steps/example-flow.json` →
-`output/example-flow/final.mp4`.
+step list's file name: `steps/my-demo.json` → `output/my-demo/final.mp4`.
+
+`steps/example-flow.json` shows what a step list looks like. It's for a made-up
+app, so it can be previewed but not rehearsed or recorded.
 
 **Each demo has its own folder.** Everything generated for a demo (narration
 clips, recording, timing, final video) stays in `output/<demo>/`, so you can
@@ -285,13 +297,13 @@ target, even with a slow page load, a button that's slow to enable, and a
 field that never stops moving. It also checks that text is typed at a readable
 speed and ends up right in different kinds of field, that captions don't cover
 the footage, that music plays the set distance below the voice, that a failed
-narration run
-leaves the previous one intact, that unchanged narration is reused, that two
-demos made at the same time stay separate, and that out-of-date narration or
-footage is refused. The rehearsal is checked against pages with lookalike
-buttons, a click that does nothing, an expired login and more.
+narration run leaves the previous one intact, that unchanged narration is
+reused, that two demos made at the same time stay separate, and that
+out-of-date narration or footage is refused. The rehearsal is checked against
+pages with lookalike buttons, a click that does nothing, an expired login and
+more.
 
-It takes about a minute and needs Chromium and `ffmpeg` from the setup
+It takes about three minutes and needs Chromium and `ffmpeg` from the setup
 checklist, but no `.env`: narration is replaced with generated noise, so
 OpenAI is never called. Everything runs in a temporary copy, so your own
 demos in `output/` aren't touched. If a full-pipeline check fails, that copy
@@ -304,7 +316,7 @@ the run as `failed-test-video`.
 ## Directory guide
 
 - `config/` — per-environment settings (base URL, storageState path). No secrets committed.
-- `steps/` — your step list JSON files (the "direction" you write).
+- `steps/` — step list JSON files, one per demo, written by Claude Code or by hand.
 - `.claude/skills/new-demo/` — instructions Claude Code follows to turn a description into a step list.
 - `scripts/check.ts` — rehearses a step list (see [Rehearsing](#rehearsing)); `scripts/page-listing.ts` finds the selectors it suggests.
 - `scripts/steps.ts`, `scripts/session.ts` — what each step does, and the browser it runs in. Shared by the rehearsal and the recording.
