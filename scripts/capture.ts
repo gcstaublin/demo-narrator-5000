@@ -64,12 +64,14 @@ function resolveGotoUrl(baseUrl: string, path: string | undefined): string {
   return new URL(normalizedPath ? `${trimmedBase}/${normalizedPath}` : trimmedBase).toString();
 }
 
+// Upper bound on scrolling a target into view purely to measure it.
+const CURSOR_SCROLL_TIMEOUT_MS = 1000;
+
 // Records where (viewport coordinates) and when (seconds into the recording)
-// the synthetic cursor should land for a step. Scrolls the target into view
+// the synthetic cursor should land for a step. Call it right before the real
+// action, except for hover (see there). The target is scrolled into view
 // first: Playwright's actions do that themselves, so a position measured
-// before it would be off-screen for anything below the fold. The time is
-// taken here, not at the step's start, because the target may only have
-// appeared after a long wait.
+// before it would be off-screen for anything below the fold.
 async function recordCursorTarget(
   page: Page,
   step: Step,
@@ -77,7 +79,20 @@ async function recordCursorTarget(
   captureStart: number
 ) {
   const target = page.locator(step.selector!);
-  await target.scrollIntoViewIfNeeded();
+  if (step.action === "click") {
+    // A trial run scrolls and waits until the target can really be acted on
+    // (e.g. a button that is still disabled) without acting, so the ripple
+    // doesn't play before the click. If it times out, so would the action.
+    await target.click({ trial: true });
+  } else if (step.action !== "hover") {
+    // fill/select have no trial mode. scrollIntoViewIfNeeded also waits for
+    // the target to stop moving, which they don't need, so an element that
+    // never settles must not fail the capture here.
+    await target.waitFor();
+    await target
+      .scrollIntoViewIfNeeded({ timeout: CURSOR_SCROLL_TIMEOUT_MS })
+      .catch(() => {});
+  }
   const box = await target.boundingBox();
   if (!box || !t) return;
   t.cursorX = Math.round(box.x + box.width / 2);
@@ -260,8 +275,10 @@ async function main() {
         break;
       }
       case "hover": {
-        await recordCursorTarget(page, step, t, captureStart);
+        // Measured after hovering, which has already scrolled and waited. A
+        // trial hover beforehand can stall the real one for seconds.
         await page.hover(step.selector!);
+        await recordCursorTarget(page, step, t, captureStart);
         // Dwell so a target's CSS :hover transition (the whole point of
         // this action) actually plays out on camera instead of flashing by
         // in a single frame.

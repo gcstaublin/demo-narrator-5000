@@ -164,6 +164,13 @@ async function main() {
     durationSec: number;
   }> = [];
 
+  // Clips are generated here and moved into audio/ only once all of them
+  // succeed. Otherwise a run that fails part-way (e.g. a quota error) would
+  // leave new clips beside the old timing.json, and a render would mix them.
+  const pendingDir = path.join("audio", ".pending");
+  fs.rmSync(pendingDir, { recursive: true, force: true });
+  fs.mkdirSync(pendingDir);
+
   let cursor = 0;
 
   for (const step of steps) {
@@ -177,9 +184,10 @@ async function main() {
 
     const clipPath = path.join("audio", `${step.id}.mp3`);
     console.log(`Synthesizing ${step.id}: "${step.narration}"`);
-    await synthesize(step.narration, clipPath, voice);
+    const pendingPath = path.join(pendingDir, path.basename(clipPath));
+    await synthesize(step.narration, pendingPath, voice);
 
-    const duration = getDurationSeconds(clipPath);
+    const duration = getDurationSeconds(pendingPath);
 
     timing.push({
       id: step.id,
@@ -191,6 +199,11 @@ async function main() {
 
     cursor += duration + gapSec;
   }
+
+  for (const file of fs.readdirSync(pendingDir)) {
+    fs.renameSync(path.join(pendingDir, file), path.join("audio", file));
+  }
+  fs.rmSync(pendingDir, { recursive: true, force: true });
 
   // A card only renders if its own title is explicitly set — see the Meta
   // type's comment on why this doesn't fall back to meta.title.
