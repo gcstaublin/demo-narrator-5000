@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import {
   AbsoluteFill,
   Audio,
@@ -9,6 +10,7 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
+import { scheduleCaption, splitCaption } from "./captions";
 
 // One demo's timing.json plus what prepare-assets.sh staged, passed in by
 // scripts/render.sh via --props so that each demo renders from its own folder.
@@ -165,9 +167,14 @@ export const DemoComposite: React.FC<Timing> = (timing) => {
             <Sequence
               key={s.id}
               from={s.from}
-              durationInFrames={Math.round((s.durationSec + 0.4) * FPS)}
+              durationInFrames={Math.round(s.durationSec * FPS) + CAPTION_HOLD_FRAMES}
+              name={`caption-${s.id}`}
             >
-              <Caption text={s.narration} />
+              <Caption
+                text={s.narration}
+                narrationFrames={Math.round(s.durationSec * FPS)}
+                spaceBelowFootage={CANVAS_HEIGHT - top - scaledHeight}
+              />
             </Sequence>
           ))}
       </Sequence>
@@ -428,25 +435,60 @@ const CursorOverlay: React.FC<{
   );
 };
 
-const Caption: React.FC<{ text: string }> = ({ text }) => (
-  <div
-    style={{
-      position: "absolute",
-      bottom: 64,
-      left: "50%",
-      transform: "translateX(-50%)",
-      maxWidth: "80%",
-      padding: "14px 28px",
-      borderRadius: 10,
-      background: "rgba(11, 12, 14, 0.78)",
-      color: "#F5F5F3",
-      fontFamily: "'Inter', 'Helvetica Neue', sans-serif",
-      fontSize: 28,
-      fontWeight: 500,
-      lineHeight: 1.4,
-      textAlign: "center",
-    }}
-  >
-    {text}
-  </div>
-);
+const CAPTION_FONT = "'Inter', 'Helvetica Neue', sans-serif";
+const CAPTION_FONT_SIZE = 28;
+const CAPTION_FONT_WEIGHT = 500;
+const CAPTION_MAX_TEXT_WIDTH = 1200;
+const CAPTION_HEIGHT = 60;
+// How long a caption stays up after its narration ends.
+const CAPTION_HOLD_FRAMES = Math.round(0.4 * FPS);
+// Kept clear below the caption when the margin is too small to hold it.
+const CAPTION_MIN_BOTTOM = 12;
+
+function measureCaption(text: string): number {
+  const context = document.createElement("canvas").getContext("2d")!;
+  context.font = `${CAPTION_FONT_WEIGHT} ${CAPTION_FONT_SIZE}px ${CAPTION_FONT}`;
+  return context.measureText(text).width;
+}
+
+// Shows narration one line at a time in the margin below the footage, so it
+// never hides what it describes. With a margin smaller than the caption (e.g.
+// the full-bleed preset) that single line has to overlap the footage's edge.
+const Caption: React.FC<{
+  text: string;
+  narrationFrames: number;
+  spaceBelowFootage: number;
+}> = ({ text, narrationFrames, spaceBelowFootage }) => {
+  const lines = useMemo(
+    () => splitCaption(text, CAPTION_MAX_TEXT_WIDTH, measureCaption),
+    [text]
+  );
+  return (
+    <>
+      {scheduleCaption(lines, narrationFrames, CAPTION_HOLD_FRAMES).map((line, i) => (
+        <Sequence key={i} from={line.from} durationInFrames={line.durationInFrames}>
+          <div
+            style={{
+              position: "absolute",
+              bottom: Math.max(CAPTION_MIN_BOTTOM, (spaceBelowFootage - CAPTION_HEIGHT) / 2),
+              left: "50%",
+              transform: "translateX(-50%)",
+              height: CAPTION_HEIGHT,
+              padding: "0 28px",
+              borderRadius: 10,
+              background: "rgba(11, 12, 14, 0.78)",
+              color: "#F5F5F3",
+              fontFamily: CAPTION_FONT,
+              fontSize: CAPTION_FONT_SIZE,
+              fontWeight: CAPTION_FONT_WEIGHT,
+              lineHeight: `${CAPTION_HEIGHT}px`,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {line.text}
+          </div>
+        </Sequence>
+      ))}
+    </>
+  );
+};

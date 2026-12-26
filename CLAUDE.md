@@ -38,7 +38,9 @@ README tables themselves.
    genuinely isn't enough there.
 5. **Captions.** Burned-in on-screen captions, on or off (`meta.captions`).
    Default is `false` if the user doesn't care — but ask, don't silently
-   default.
+   default. They sit in the margin below the footage, so if the user wants
+   captions with the tight framing below, tell them each caption will overlap
+   the footage's bottom edge.
 6. **Framing/presentation.** How much space and styling around the
    browser footage (`meta.padding`, `meta.cornerRadius`, `meta.shadow`,
    `meta.background`). Describe this visually, not as field names — offer
