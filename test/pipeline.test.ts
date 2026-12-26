@@ -6,6 +6,7 @@
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { type Rgb, Workspace, colorOverTime, findClip, readAudio, startServer, writeImage } from "./helpers";
 
@@ -153,6 +154,16 @@ describe("full pipeline", () => {
     ]) {
       const { code, output } = await ws.run(script, args);
       assert.equal(code, 0, `npm run ${script} ${args.join(" ")} failed:\n${output.slice(-3000)}`);
+      if (script === "capture") {
+        // Compared exactly, as Linux's bash does when render checks this.
+        // macOS's bash only looks at whole seconds, which would hide it.
+        const dir = `output/${path.basename(args[0], ".json")}`;
+        const modified = (file: string) => fs.statSync(ws.path(dir, file), { bigint: true }).mtimeNs;
+        assert.ok(
+          modified("raw-capture.webm") > modified("timing.json"),
+          `${dir}: the new recording looks older than its timing, so render could refuse it`
+        );
+      }
     }
     timing = ws.timing("demo");
     clicks = clickTimes(ws.path("output/demo/final.mp4"));

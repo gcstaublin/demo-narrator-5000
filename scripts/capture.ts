@@ -389,7 +389,10 @@ async function main() {
   // Renaming alone doesn't achieve that: fs.renameSync preserves the
   // source file's original mtime (from whenever Playwright's recorder
   // actually finished writing it, well before this point) rather than
-  // resetting it — so the mtime has to be bumped explicitly.
+  // resetting it — so the mtime has to be bumped explicitly. It's set from
+  // timing.json's own mtime, not the clock: a Date only has whole
+  // milliseconds, so "now" can land just before a file written in the same
+  // millisecond, and Linux's bash compares finely enough to notice.
   const files = fs.readdirSync(out.videoTmp);
   const recorded = files.find((f) => f.endsWith(".webm"));
   if (!recorded) throw new Error("No recording produced.");
@@ -397,8 +400,8 @@ async function main() {
     path.join(out.videoTmp, recorded),
     out.rawCapture
   );
-  const now = new Date();
-  fs.utimesSync(out.rawCapture, now, now);
+  const afterTiming = new Date(fs.statSync(timingPath).mtimeMs + 2);
+  fs.utimesSync(out.rawCapture, afterTiming, afterTiming);
   fs.rmSync(out.videoTmp, { recursive: true, force: true });
 
   console.log(`Saved ${out.rawCapture}`);
