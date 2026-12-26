@@ -9,5 +9,5 @@
     "strict": true,
     "skipLibCheck": true
   },
-  "include": ["scripts", "auth", "remotion/src"]
+  "include": ["scripts", "auth", "remotion/src", "test"]
 }

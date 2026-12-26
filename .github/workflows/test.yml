@@ -1,0 +1,46 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: npx playwright install --with-deps chromium
+      # The composition imports output/timing.json, which the pipeline
+      # generates, so a fresh checkout needs a placeholder to type-check.
+      - name: Type-check
+        run: |
+          mkdir -p output
+          echo '{"totalDurationSec": 0, "steps": []}' > output/timing.json
+          npx tsc --noEmit
+      # Needs no secrets: narration is replaced with generated noise.
+      - run: npm test
+        env:
+          TMPDIR: ${{ runner.temp }}
+      # The tests keep their working copy when a full-pipeline check fails.
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: failed-test-video
+          path: ${{ runner.temp }}/demo-narrator-test-*/output/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Pipeline test page</title>
+<!-- Every target has its own solid colour, so a test can tell from the
+     recording alone whether the cursor is on it. Buttons contain no red, so
+     the yellow click ripple stands out on them. #marker starts black and then
+     alternates red and green, one change per click, which shows when each
+     click really happened (even one so early that black was never recorded). -->
+<style>
+  body { margin: 0; height: 2600px; background: #808080; }
+  #marker { position: fixed; inset: 0 0 auto 0; height: 80px; background: #000; }
+  button, input, select, #card { position: absolute; left: 60px; width: 300px; height: 80px; border: 0; padding: 0; appearance: none; }
+  #start { top: 120px; background: #0000ff; }
+  #moving { top: 240px; background: #00ff00; animation: sway 0.6s infinite alternate linear; }
+  #choice { top: 360px; background: #ff0000; }
+  #card { top: 480px; background: #ff00ff; }
+  #below { top: 1800px; background: #0080ff; }
+  #late { top: 1920px; background: #000080; }
+  @keyframes sway { from { transform: translateX(0); } to { transform: translateX(40px); } }
+</style>
+<div id="marker"></div>
+<button id="start"></button>
+<input id="moving" />
+<select id="choice"><option value="a"></option><option value="b"></option></select>
+<div id="card"></div>
+<button id="below"></button>
+<button id="late" disabled></button>
+<script>
+  let on = false;
+  for (const button of document.querySelectorAll("button")) {
+    button.addEventListener("click", () => {
+      on = !on;
+      document.getElementById("marker").style.background = on ? "#f00" : "#0f0";
+    });
+  }
+  // Becomes clickable well after the step that clicks it has begun.
+  document.getElementById("below").addEventListener("click", () => {
+    setTimeout(() => (document.getElementById("late").disabled = false), 3000);
+  }, { once: true });
+</script>
