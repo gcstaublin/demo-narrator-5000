@@ -10,22 +10,41 @@ type Measure = (text: string) => number;
 export function splitCaption(text: string, maxWidth: number, measure: Measure): string[] {
   const fits = (line: string) => measure(line) <= maxWidth;
   const lines: string[] = [];
-  const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
-  for (const { segment } of sentences.segment(text.replace(/\s+/g, " ").trim())) {
-    for (const line of wrapEvenly(segment.trim(), maxWidth, measure)) {
-      const joined = lines.length ? `${lines[lines.length - 1]} ${line}` : line;
-      if (lines.length && fits(joined)) lines[lines.length - 1] = joined;
-      else lines.push(line);
-    }
+  let space = "";
+  for (const sentence of splitSentences(text.replace(/\s+/g, " ").trim())) {
+    const [first, ...rest] = wrapEvenly(sentence.trim(), maxWidth, measure);
+    // Short sentences share a line, spaced as they are in the narration.
+    const joined = lines.length ? lines[lines.length - 1] + space + first : "";
+    if (joined && fits(joined)) lines[lines.length - 1] = joined;
+    else lines.push(first);
+    lines.push(...rest);
+    space = sentence.endsWith(" ") ? " " : "";
   }
   return lines;
+}
+
+/** Splits text into sentences, each keeping the space after it, if any. */
+function splitSentences(text: string): string[] {
+  const sentences: string[] = [];
+  let ended = true;
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: "sentence" }).segment(text)) {
+    if (ended) sentences.push(segment);
+    else sentences[sentences.length - 1] += segment;
+    // The segmenter also breaks inside e.g. "example.com/search?q=shoes".
+    // Only Chinese and Japanese sentences really end without a space.
+    ended = segment.endsWith(" ") || /[。｡！？．][\p{Pe}\p{Pf}]*$/u.test(segment);
+  }
+  return sentences;
 }
 
 /** Uses the narrowest width that doesn't need more lines than `maxWidth`. */
 function wrapEvenly(text: string, maxWidth: number, measure: Measure): string[] {
   let best = wrap(text, maxWidth, measure);
   if (best.length < 2) return best;
-  let tooNarrow = 0;
+  // Going narrower than a word would break it, e.g. a web address, so stop
+  // there unless it's too wide for any line.
+  const words = text.split(" ").map(measure);
+  let tooNarrow = Math.max(0, ...words.filter((width) => width <= maxWidth));
   let wideEnough = maxWidth;
   while (wideEnough - tooNarrow > 1) {
     const width = (tooNarrow + wideEnough) / 2;

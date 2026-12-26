@@ -291,6 +291,21 @@ describe("captions", () => {
     }
   });
 
+  test("spacing stays exactly as it is in the narration", () => {
+    const address = "Open example.com/search?q=shoes to begin.";
+    assert.deepEqual(splitCaption(address, 1000, (line) => line.length * 10), [address]);
+    assert.deepEqual(split("Go to example.com/search?q=shoes&sort=price now."), [
+      "Go to",
+      "example.com/search?q=shoes&sort=price",
+      "now.",
+    ]);
+    assert.deepEqual(split("設定を開きます。「保存！」を押します。"), ["設定を開きます。「保存！」を押します。"]);
+    assert.deepEqual(split("設定を開いて、必要な項目をすべて確認してください。次に保存ボタンを押して、画面を閉じます。"), [
+      "設定を開いて、必要な項目をすべて確認してください。",
+      "次に保存ボタンを押して、画面を閉じます。",
+    ]);
+  });
+
   test("lines follow each other through the narration", () => {
     const shown = scheduleCaption(["a".repeat(30), "b".repeat(10)], 120, 12);
     assert.deepEqual(shown.map((s) => [s.from, s.durationInFrames]), [[0, 90], [90, 42]]);
