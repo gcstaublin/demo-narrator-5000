@@ -112,6 +112,15 @@ export function writeImage(file: string, color: string) {
   execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `color=${color}:s=64x36`, "-frames:v", "1", file]);
 }
 
+/** Writes noise like the stand-in narration's: parts of [amplitude (0 to 1), seconds]. */
+export function writeNoise(file: string, ...parts: [number, number][]) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const noise = parts.flatMap(([amplitude, seconds]) => [
+    "-f", "lavfi", "-i", `anoisesrc=d=${seconds}:c=pink:a=${amplitude}:r=24000:seed=7`,
+  ]);
+  execFileSync("ffmpeg", ["-v", "error", ...noise, "-filter_complex", `concat=n=${parts.length}:v=0:a=1`, file]);
+}
+
 function ffmpeg(args: string[]): Buffer {
   return execFileSync("ffmpeg", ["-v", "error", ...args, "-"], { maxBuffer: 1e9 });
 }
@@ -129,7 +138,7 @@ export function colorOverTime(file: string, x: number, y: number, size: number, 
   return colors;
 }
 
-const AUDIO_RATE = 4000;
+export const AUDIO_RATE = 4000;
 
 export function readAudio(file: string): Float32Array {
   const raw = ffmpeg(["-i", file, "-ac", "1", "-ar", String(AUDIO_RATE), "-f", "f32le"]);

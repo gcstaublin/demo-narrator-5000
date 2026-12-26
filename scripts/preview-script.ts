@@ -9,6 +9,7 @@
  * substitute for the timing.json that npm run tts produces.
  */
 import fs from "node:fs";
+import { musicGapDb } from "./music";
 import { typingDurationMs } from "./typing";
 
 const STEP_FILE = process.argv[2];
@@ -44,7 +45,7 @@ console.log(
   }  |  music: ${
     meta.musicPath === null
       ? "none"
-      : meta.musicPath ?? "auto-detect from assets/"
+      : `${meta.musicPath ?? "auto-detect from assets/"}, ${musicGapDb(meta.musicVolume)} dB below the narration`
   }`
 );
 // Same resolution rule as tts.ts: no fallback to meta.title (that field
