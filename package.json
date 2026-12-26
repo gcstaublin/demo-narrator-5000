@@ -10,6 +10,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "node --import tsx --test test/pipeline.test.ts",
     "preview": "tsx scripts/preview-script.ts",
     "tts": "tsx scripts/tts.ts",
     "capture": "tsx scripts/capture.ts",

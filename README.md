@@ -194,6 +194,26 @@ opt-in per environment and unrelated to `auth/capture-login.ts`'s
 persistent-profile Chrome for interactive login capture; this one launches
 a headless, throwaway Chrome for the recording itself.
 
+## Tests
+
+```bash
+npm test
+```
+
+Runs the real pipeline (narration → capture → render) against a small local
+page, then measures the finished video: narration and click ripples have to
+line up with what happens on screen, and the cursor has to land on its
+target, even with a slow page load, a button that's slow to enable, and a
+field that never stops moving. It also checks that a failed narration run
+leaves the previous one intact, and that out-of-date narration or footage is
+refused.
+
+It takes about a minute and needs Chromium and `ffmpeg` from the setup
+checklist, but no `.env`: narration is replaced with generated noise, so
+OpenAI is never called. Everything runs in a temporary copy, so a demo in
+progress in `audio/`, `output/` or `public/` isn't touched. If a full-pipeline
+check fails, that copy is kept and its path printed so you can watch the video.
+
 ## Directory guide
 
 - `config/` — per-environment settings (base URL, storageState path). No secrets committed.
@@ -203,6 +223,7 @@ a headless, throwaway Chrome for the recording itself.
 - `scripts/capture.ts` — Playwright runner, paced to narration timing.
 - `remotion/` — compositing project; imports the *real* captured video as background.
 - `public/` — gitignored; staged by `scripts/prepare-assets.sh` right before rendering (Remotion serves static assets from here, at the project root).
+- `test/` — automated tests, plus the local page and stand-in narration they use (see [Tests](#tests)).
 - `auth/` — one-time login scripts to produce storageState files (gitignored output).
 
 ## Current status

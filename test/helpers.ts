@@ -1,0 +1,135 @@
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.dirname(TEST_DIR);
+
+export type Rgb = [number, number, number];
+
+/** Serves test/page.html after `delayMs`, standing in for a slow app. */
+export async function startServer(delayMs: number) {
+  const html = fs.readFileSync(path.join(TEST_DIR, "page.html"));
+  const server = http.createServer((_req, res) => {
+    setTimeout(() => res.setHeader("content-type", "text/html").end(html), delayMs);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+/**
+ * A throwaway copy of the pipeline. Every stage writes to fixed paths
+ * (output/, audio/, public/), so running in the repo itself would overwrite
+ * whatever demo is in progress there.
+ */
+export class Workspace {
+  readonly dir = fs.mkdtempSync(path.join(os.tmpdir(), "demo-narrator-test-"));
+
+  constructor() {
+    for (const item of ["scripts", "remotion", "package.json", "tsconfig.json"]) {
+      fs.cpSync(path.join(REPO, item), this.path(item), { recursive: true });
+    }
+    fs.symlinkSync(path.join(REPO, "node_modules"), this.path("node_modules"));
+    this.write(".env", "OPENAI_API_KEY=not-a-real-key\n");
+  }
+
+  path(...parts: string[]) {
+    return path.join(this.dir, ...parts);
+  }
+
+  write(file: string, content: unknown) {
+    fs.mkdirSync(path.dirname(this.path(file)), { recursive: true });
+    fs.writeFileSync(
+      this.path(file),
+      typeof content === "string" ? content : JSON.stringify(content, null, 2)
+    );
+  }
+
+  timing(): any {
+    return JSON.parse(fs.readFileSync(this.path("output/timing.json"), "utf-8"));
+  }
+
+  /** Runs an npm script here. Resolves (never rejects) with code and output. */
+  run(script: string, args: string[] = [], env: Record<string, string> = {}) {
+    return new Promise<{ code: number | null; output: string }>((resolve, reject) => {
+      const childEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        // Wins over any real key already exported in the developer's shell.
+        OPENAI_API_KEY: "not-a-real-key",
+        ...env,
+      };
+      // Set by node's test runner; meaningless to the pipeline's processes.
+      delete childEnv.NODE_TEST_CONTEXT;
+      if (script === "tts") {
+        childEnv.NODE_OPTIONS = `--import ${pathToFileURL(path.join(TEST_DIR, "stub-openai.mjs"))}`;
+      }
+      const child = spawn("npm", ["run", script, "--", ...args], { cwd: this.dir, env: childEnv });
+      let output = "";
+      child.stdout.on("data", (d) => (output += d));
+      child.stderr.on("data", (d) => (output += d));
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, output }));
+    });
+  }
+
+  remove() {
+    fs.rmSync(this.dir, { recursive: true, force: true });
+  }
+}
+
+function ffmpeg(args: string[]): Buffer {
+  return execFileSync("ffmpeg", ["-v", "error", ...args, "-"], { maxBuffer: 1e9 });
+}
+
+/** Average colour of a small square centred on (x, y), for every frame. */
+export function colorOverTime(file: string, x: number, y: number, size: number, fps: number): Rgb[] {
+  const crop = `crop=${size}:${size}:${Math.round(x - size / 2)}:${Math.round(y - size / 2)}`;
+  const raw = ffmpeg([
+    "-i", file,
+    "-vf", `fps=${fps},format=rgb24,${crop},scale=1:1:flags=area`,
+    "-f", "rawvideo", "-pix_fmt", "rgb24",
+  ]);
+  const colors: Rgb[] = [];
+  for (let i = 0; i + 2 < raw.length; i += 3) colors.push([raw[i], raw[i + 1], raw[i + 2]]);
+  return colors;
+}
+
+const AUDIO_RATE = 4000;
+
+export function readAudio(file: string): Float32Array {
+  const raw = ffmpeg(["-i", file, "-ac", "1", "-ar", String(AUDIO_RATE), "-f", "f32le"]);
+  return new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+}
+
+/**
+ * Finds a clip anywhere in a soundtrack by cross-correlation. `match` runs
+ * from 0 (not there) to 1 (identical).
+ */
+export function findClip(clip: Float32Array, track: Float32Array) {
+  const probe = clip.subarray(0, AUDIO_RATE / 2);
+  let probeEnergy = 0;
+  for (const v of probe) probeEnergy += v * v;
+  let best = { atSec: -1, match: 0 };
+  for (let i = 0; i + probe.length <= track.length; i++) {
+    let dot = 0;
+    let energy = 0;
+    for (let j = 0; j < probe.length; j++) {
+      dot += track[i + j] * probe[j];
+      energy += track[i + j] ** 2;
+    }
+    const match = dot / Math.sqrt(energy * probeEnergy + 1e-9);
+    if (match > best.match) best = { atSec: i / AUDIO_RATE, match };
+  }
+  return best;
+}
