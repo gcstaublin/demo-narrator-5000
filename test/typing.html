@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Typing test page</title>
+<!-- Reports every change to a field to the test server, with the time it
+     happened, so a test sees what a viewer would have. -->
+<style>input, textarea, #rich { display: block; width: 400px; height: 40px; margin: 8px; border: 1px solid; }</style>
+<form>
+  <input id="prefilled" value="old text" />
+  <input id="plain" />
+  <input id="long" />
+  <input id="narrated" />
+  <textarea id="lines"></textarea>
+  <input id="number" type="number" value="1" />
+  <input id="date" type="date" />
+  <input id="late" disabled />
+  <div id="rich" contenteditable>old</div>
+  <input id="opener" />
+  <input id="overlay" />
+  <input id="emptied" value="old" />
+  <input id="stolen" />
+  <input id="thief" />
+  <button id="end" type="button">End</button>
+</form>
+<script>
+  const events = [];
+  const record = (id, value) => events.push({ id, value, at: performance.now() });
+  document.addEventListener("input", ({ target }) => record(target.id, target.value ?? target.textContent));
+  document.querySelector("form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    record("submitted", "");
+  });
+  const byId = (id) => document.getElementById(id);
+  // Enter sends, as in a chat box.
+  byId("lines").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") byId("lines").form.requestSubmit();
+  });
+  // Still disabled when the step after "date" begins.
+  byId("date").addEventListener("input", () => {
+    setTimeout(() => (byId("late").disabled = false), 1500);
+  });
+  byId("opener").addEventListener("focus", () => byId("overlay").focus());
+  byId("stolen").addEventListener("input", () => byId("thief").focus());
+  byId("end").addEventListener("click", () => {
+    record("end", "");
+    fetch("/report", { method: "POST", body: JSON.stringify(events) });
+  });
+</script>

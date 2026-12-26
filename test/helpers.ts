@@ -11,16 +11,30 @@ const REPO = path.dirname(TEST_DIR);
 
 export type Rgb = [number, number, number];
 
-/** Serves test/page.html after `delayMs`, standing in for a slow app. */
-export async function startServer(delayMs: number) {
-  const html = fs.readFileSync(path.join(TEST_DIR, "page.html"));
-  const server = http.createServer((_req, res) => {
+/**
+ * Serves a page from test/ after `delayMs`, standing in for a slow app.
+ * Whatever the page POSTs back is kept in `reports`.
+ */
+export async function startServer(delayMs: number, page = "page.html") {
+  const html = fs.readFileSync(path.join(TEST_DIR, page));
+  const reports: any[] = [];
+  const server = http.createServer((req, res) => {
+    if (req.method === "POST") {
+      let body = "";
+      req.on("data", (d) => (body += d));
+      req.on("end", () => {
+        reports.push(JSON.parse(body));
+        res.end();
+      });
+      return;
+    }
     setTimeout(() => res.setHeader("content-type", "text/html").end(html), delayMs);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   return {
     baseUrl: `http://127.0.0.1:${port}`,
+    reports,
     close: () => {
       server.closeAllConnections();
       server.close();

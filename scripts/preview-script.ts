@@ -9,6 +9,7 @@
  * substitute for the timing.json that npm run tts produces.
  */
 import fs from "node:fs";
+import { typingDurationMs } from "./typing";
 
 const STEP_FILE = process.argv[2];
 if (!STEP_FILE) {
@@ -26,6 +27,7 @@ const DEFAULT_CARD_DURATION_SEC = 3; // must match tts.ts's DEFAULT_CARD_DURATIO
 type Step = {
   id: string;
   action: string;
+  value?: string;
   narration?: string;
   postDelayMs?: number;
   [key: string]: unknown;
@@ -78,15 +80,19 @@ steps.forEach((step, i) => {
   const gapSec = (step.postDelayMs ?? DEFAULT_GAP_MS) / 1000;
   const words = step.narration ? step.narration.trim().split(/\s+/).length : 0;
   const estSec = words / WORDS_PER_SECOND;
-  totalSec += estSec + gapSec;
+  const typingSec =
+    step.action === "fill" ? typingDurationMs(step.value ?? "", estSec * 1000) / 1000 : 0;
+  totalSec += Math.max(estSec, typingSec) + gapSec;
 
   const label = `${i + 1}. [${step.action}] ${step.id}`;
   console.log(label);
   if (step.narration) {
     console.log(`   "${step.narration}"`);
-    console.log(`   ~${estSec.toFixed(1)}s narration + ${gapSec.toFixed(1)}s dwell`);
+    const typing = typingSec > estSec ? ` (typing takes ~${typingSec.toFixed(1)}s)` : "";
+    console.log(`   ~${estSec.toFixed(1)}s narration${typing} + ${gapSec.toFixed(1)}s dwell`);
   } else {
-    console.log(`   (silent action, ${gapSec.toFixed(1)}s dwell)`);
+    const typing = typingSec > 0 ? `~${typingSec.toFixed(1)}s typing + ` : "";
+    console.log(`   (silent action, ${typing}${gapSec.toFixed(1)}s dwell)`);
   }
   console.log("");
 });
