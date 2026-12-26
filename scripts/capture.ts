@@ -107,6 +107,18 @@ async function recordCursorTarget(
 // so fill() has to set them in one go.
 const PICKER_INPUT_TYPES = ["color", "date", "datetime-local", "month", "range", "time", "week"];
 
+// Whether a field ended up with all of `value`, in order. Spacing is ignored,
+// and so is punctuation the field added itself, as in "(555) 123-4567".
+function containsTyped(result: string, value: string): boolean {
+  const wanted = Array.from(value.replace(/\s/g, ""));
+  let found = 0;
+  for (const char of result.replace(/\s/g, "")) {
+    if (char === wanted[found]) found++;
+    else if (/[\p{L}\p{N}]/u.test(char)) return false;
+  }
+  return found === wanted.length;
+}
+
 // Replaces the target's text with `value`, visibly typed over `durationMs`.
 async function typeInto(page: Page, step: Step, durationMs: number) {
   const target = page.locator(step.selector!);
@@ -133,6 +145,18 @@ async function typeInto(page: Page, step: Step, durationMs: number) {
   const start = Date.now();
   while (typed < chars.length) {
     await page.waitForTimeout(Math.max(0, start + typed * delayMs - Date.now()));
+    // Except passwords: if focus has moved (e.g. a login page focusing its
+    // email field late), the rest would be readable in the footage.
+    if (type === "password") {
+      const focused = await target.evaluate((el: any) => {
+        const field = el.control ?? el;
+        return field.getRootNode().activeElement === field;
+      });
+      if (!focused) {
+        await target.fill(value);
+        break;
+      }
+    }
     // Usually one character; more if the page can't keep up with the pace.
     const due = Math.max(typed + 1, Math.floor((Date.now() - start) / delayMs) + 1);
     await page.keyboard.insertText(chars.slice(typed, due).join(""));
@@ -140,10 +164,9 @@ async function typeInto(page: Page, step: Step, durationMs: number) {
   }
 
   // Typing takes long enough for a page to move focus or redraw the field
-  // part-way. Punctuation is ignored because many fields add their own.
-  const essence = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, "");
+  // part-way.
   const result = await target.inputValue({ timeout: 1000 }).catch(() => null);
-  if (result !== null && essence(result) !== essence(value)) {
+  if (result !== null && !containsTyped(result, value)) {
     console.warn(`${step.id}: the field doesn't contain exactly what was typed — check the footage.`);
   }
 }

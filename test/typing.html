@@ -19,6 +19,10 @@
   <input id="emptied" value="old" />
   <input id="stolen" />
   <input id="thief" />
+  <input id="password" type="password" />
+  <input id="visible" />
+  <input id="redrawn" />
+  <input id="phone" />
   <button id="end" type="button">End</button>
 </form>
 <script>
@@ -40,6 +44,13 @@
   });
   byId("opener").addEventListener("focus", () => byId("overlay").focus());
   byId("stolen").addEventListener("input", () => byId("thief").focus());
+  // As a login page does when it focuses its email field late.
+  byId("password").addEventListener("focus", () => setTimeout(() => byId("visible").focus(), 300), { once: true });
+  byId("redrawn").addEventListener("input", ({ target }) => target.replaceWith(target.cloneNode()));
+  byId("phone").addEventListener("input", ({ target }) => {
+    const digits = target.value.replace(/\D/g, "");
+    if (digits.length > 6) target.value = `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+  });
   byId("end").addEventListener("click", () => {
     record("end", "");
     fetch("/report", { method: "POST", body: JSON.stringify(events) });

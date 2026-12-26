@@ -254,6 +254,9 @@ describe("typing", () => {
     opener: "Lisbon",
     emptied: "",
     stolen: "lost",
+    password: "test-secret",
+    redrawn: "4!!!!",
+    phone: "5551234567",
   };
   let output: string;
   let changes: Change[];
@@ -326,6 +329,19 @@ describe("typing", () => {
     assert.deepEqual(shown("date"), ["2026-12-26"]);
     assert.equal(shown("late").at(-1), "ready");
     assert.equal(shown("overlay").at(-1), "Lisbon");
+  });
+
+  test("a password never spills into another field when focus moves", () => {
+    assert.deepEqual(shown("visible"), []);
+    assert.equal(shown("password").at(-1), "test-secret");
+    assert.ok(shown("password").length > 2, "it wasn't typed visibly before that");
+  });
+
+  test("missing symbols are reported, but not punctuation the field added", () => {
+    assert.deepEqual(shown("redrawn"), ["4"]);
+    assert.match(output, /redrawn: the field doesn't contain exactly what was typed/);
+    assert.equal(shown("phone").at(-1), "(555) 123-4567");
+    assert.doesNotMatch(output, /(phone|password): the field/);
   });
 
   test("text that ends up in the wrong place is reported", () => {
