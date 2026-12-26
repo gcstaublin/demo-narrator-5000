@@ -142,7 +142,7 @@ sync with each other.
 | `padding`    | `96` (px inset around the footage on the output canvas) |
 | `cornerRadius` | `12` (px, on the footage's corners) |
 | `shadow`     | `true` (drop shadow under the footage) |
-| `captions`   | `false` — burned-in on-screen captions, timed off each step's narration window |
+| `captions`   | `false` — burned-in on-screen captions, timed off each step's narration. Shown one line at a time in the margin below the footage; with `padding` under about 72, the line overlaps the footage's bottom edge |
 | `introTitle` / `introSubtitle` | no intro card — set `introTitle` to add one (subtitle is optional) |
 | `outroTitle` / `outroSubtitle` | no outro card — set `outroTitle` to add one (subtitle is optional) |
 | `introDurationSec` / `outroDurationSec` | `3` (seconds) — only applies if the matching card is shown |
@@ -219,7 +219,8 @@ page, then measures the finished video: narration and click ripples have to
 line up with what happens on screen, and the cursor has to land on its
 target, even with a slow page load, a button that's slow to enable, and a
 field that never stops moving. It also checks that text is typed at a readable
-speed and ends up right in different kinds of field, that a failed narration run
+speed and ends up right in different kinds of field, that captions don't cover
+the footage, that a failed narration run
 leaves the previous one intact, that unchanged narration is reused, that two
 demos made at the same time stay separate, and that out-of-date narration or
 footage is refused.

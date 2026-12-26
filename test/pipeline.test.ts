@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
+import { scheduleCaption, splitCaption } from "../remotion/src/captions";
 import { type Rgb, Workspace, colorOverTime, findClip, readAudio, startServer, writeImage } from "./helpers";
 
 const VIEWPORT = { width: 800, height: 600 };
@@ -73,10 +74,11 @@ const OTHER_DEMO = {
     padding: PADDING,
     musicPath: null,
     background: "assets/green background.png",
+    captions: true,
   },
   steps: [
     { id: "open", action: "goto", path: "/", narration: "Other narration for open" },
-    { id: "start", action: "click", selector: "#start", narration: "Other narration for start" },
+    { id: "start", action: "click", selector: "#start", narration: `Other narration for start. ${"It goes on for far too long to fit on one line. ".repeat(6)}` },
   ],
 };
 const CLICKS = DEMO.steps.filter((s: any) => s.action === "click") as any[];
@@ -220,6 +222,24 @@ describe("full pipeline", () => {
     }
   });
 
+  check("captions appear below the footage without covering it", () => {
+    const video = ws.path("output/other/final.mp4");
+    const at = (bottom: number) =>
+      colorOverTime(video, 960 * RENDER_SCALE, (1080 - bottom) * RENDER_SCALE, 10, FPS);
+    // The background is green; the footage starts PADDING above the bottom.
+    const margin = at(PADDING / 2);
+    const footageEdge = at(PADDING + 14);
+    for (const s of ws.timing("other").steps) {
+      const frame = Math.round((s.actualStartSec + 0.5) * FPS);
+      assert.ok(!near(margin[frame], [0, 255, 0]), `${s.id}: no caption in the margin`);
+    }
+    assert.ok(near(margin.at(-1)!, [0, 255, 0]), "the last caption never goes away");
+    // The page is white or grey here, and captions are dark.
+    footageEdge.forEach((color, frame) => {
+      assert.ok(Math.min(...color) > 90, `footage is covered at ${(frame / FPS).toFixed(1)}s (${color})`);
+    });
+  });
+
   check("two demos made at the same time stay separate", () => {
     const video = ws.path("output/other/final.mp4");
     const track = readAudio(video);
@@ -234,6 +254,61 @@ describe("full pipeline", () => {
     const corner = (demo: string) => colorOverTime(ws.path(`output/${demo}/final.mp4`), 20, 20, 10, 1)[0];
     assert.ok(near(corner("other"), [0, 255, 0]), `other: background is ${corner("other")}`);
     assert.ok(near(corner("demo"), [43, 46, 54]), `demo: background is ${corner("demo")}`);
+  });
+});
+
+describe("captions", () => {
+  // Every character 10 wide, so a line holds at most 40 of them.
+  const split = (text: string) => splitCaption(text, 400, (line) => line.length * 10);
+
+  test("long narration becomes several short lines with nothing lost", () => {
+    const text =
+      "First, open the settings page from the menu. Then choose the account you want to change, " +
+      "check that every detail is right, and save it. Done.";
+    const lines = split(text);
+    assert.equal(lines.join(" "), text);
+    assert.equal(split(text.replaceAll(" ", " \n")).join(" "), text);
+    for (const line of lines) assert.ok(line.length <= 40, `too long: ${line}`);
+    assert.deepEqual(split("Short enough."), ["Short enough."]);
+    assert.deepEqual(split("One. Two. Three."), ["One. Two. Three."]);
+  });
+
+  test("lines end with sentences, and long ones divide without a stray last word", () => {
+    assert.deepEqual(split("Open the settings page first. Then save your changes."), [
+      "Open the settings page first.",
+      "Then save your changes.",
+    ]);
+    const [first, second, ...rest] = split("This one sentence is only just too long now");
+    assert.deepEqual(rest, []);
+    assert.ok(Math.abs(first.length - second.length) < 10, `uneven: "${first}" / "${second}"`);
+  });
+
+  test("text with no spaces to break at still fits", () => {
+    for (const text of ["https://example.com/" + "a".repeat(90), "設定".repeat(50)]) {
+      const lines = split(text);
+      assert.equal(lines.join(""), text);
+      for (const line of lines) assert.ok(line.length <= 40, `too long: ${line}`);
+    }
+  });
+
+  test("spacing stays exactly as it is in the narration", () => {
+    const address = "Open example.com/search?q=shoes to begin.";
+    assert.deepEqual(splitCaption(address, 1000, (line) => line.length * 10), [address]);
+    assert.deepEqual(split("Go to example.com/search?q=shoes&sort=price now."), [
+      "Go to",
+      "example.com/search?q=shoes&sort=price",
+      "now.",
+    ]);
+    assert.deepEqual(split("設定を開きます。「保存！」を押します。"), ["設定を開きます。「保存！」を押します。"]);
+    assert.deepEqual(split("設定を開いて、必要な項目をすべて確認してください。次に保存ボタンを押して、画面を閉じます。"), [
+      "設定を開いて、必要な項目をすべて確認してください。",
+      "次に保存ボタンを押して、画面を閉じます。",
+    ]);
+  });
+
+  test("lines follow each other through the narration", () => {
+    const shown = scheduleCaption(["a".repeat(30), "b".repeat(10)], 120, 12);
+    assert.deepEqual(shown.map((s) => [s.from, s.durationInFrames]), [[0, 90], [90, 42]]);
   });
 });
 
