@@ -22,7 +22,21 @@ fi
 mkdir -p public
 
 ffmpeg -y -i output/raw-capture.webm -c:v libx264 -pix_fmt yuv420p -movflags +faststart public/raw-capture.mp4
-cp audio/narration-track.mp3 public/narration-track.mp3
+
+# One narration clip per step, each placed at its own time by Composition.tsx.
+# (Joining them into a single track adds a little MP3 padding per join, which
+# adds up to audible drift over a long demo.) Cleared first so another demo's
+# clips don't linger.
+rm -rf public/narration
+mkdir -p public/narration
+node -e "
+  const fs = require('fs');
+  const path = require('path');
+  const t = require('./output/timing.json');
+  for (const s of t.steps) {
+    if (s.audioFile) fs.copyFileSync(s.audioFile, path.join('public/narration', path.basename(s.audioFile)));
+  }
+"
 
 # A step list's meta.musicPath (resolved by tts.ts into timing.json) has
 # three distinct states, not two — the key can be absent, explicitly null,
