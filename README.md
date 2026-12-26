@@ -56,7 +56,18 @@ anyone manually recording a screen or hand-timing a voiceover to it.
 
 ## Usage
 
+**The easy way:** open this folder in Claude Code and describe the demo, e.g.
+*"Make a demo of saucedemo: add a backpack to the cart and check out."* Claude
+asks how you want it to look and sound, visits the site to work out the steps,
+rehearses them, and shows you the script before anything is paid for. See
+[Rehearsing](#rehearsing).
+
+The commands behind it:
+
 ```bash
+# (optional, free) Rehearse the steps on a test site
+npm run check -- steps/example-flow.json
+
 # 0. (optional, free, instant) Preview the narration script before
 #    spending anything on TTS/capture/render
 npm run preview -- steps/example-flow.json
@@ -100,6 +111,38 @@ the whole `output/<demo>/audio/` folder to redo them all. If that run fails,
 the demo can't be rendered again until `npm run tts` succeeds. After any
 `npm run tts`, run `npm run capture` again before rendering.
 
+## Rehearsing
+
+```bash
+npm run check -- steps/<file>.json [--env <env>] [--page] [--allow <step-id>]
+```
+
+Runs every step in a hidden browser, with no narration, recording or cost, and
+stops at the first one that doesn't work, saying why. It uses the same code as
+the recording. A selector has to match exactly one thing, and a step's
+`expect` has to appear after the step and not before it.
+
+When it stops, or with `--page`, it lists the page's controls and headings,
+each with a selector that was tried and matches only that. It prefers test
+labels, then ids, then visible names, and marks selectors likely to break
+later as fragile. A picture goes to `output/<demo>/check.png`. What's typed
+into fields is never printed, though the picture shows it (passwords as dots).
+
+**The clicks are real**, so:
+
+- It only runs on environments whose `config/<env>.json` has
+  `"testSite": true`. Add that to test, staging and practice sites, never a
+  live one. It also stops if the browser ends up on a different site.
+- It stops before a step marked `"makesChanges": true`, and before unmarked
+  buttons with names like "Send" or "Place order", until you allow that step
+  by its id: `--allow <step-id>` (separate several with commas). Mark such a
+  button `"makesChanges": false` if it's harmless. The names it knows are
+  English, so do mark steps yourself.
+
+If a saved login has expired, it says so and gives the command to sign in
+again. Steps can't reach inside embedded frames or follow new tabs; the check
+points out both.
+
 ## Step list format
 
 Each entry in a `steps/*.json` file's `steps` array is one browser action.
@@ -107,6 +150,16 @@ Each entry in a `steps/*.json` file's `steps` array is one browser action.
 still runs, it just doesn't get a caption or narration-length dwell time).
 `postDelayMs` adds extra dwell time after the action, on top of whatever the
 narration clip's length already provides.
+
+Two more settings work on any step:
+
+- `expect`: a selector for something that must appear once the step has
+  worked, such as an order confirmation. If it doesn't appear within 10
+  seconds (or the step's `timeoutMs`), both the rehearsal and the recording
+  stop there instead of carrying on with the wrong thing on screen.
+- `makesChanges`: `true` if the step sends, buys or deletes something. The
+  [rehearsal](#rehearsing) won't do it without permission. The recording
+  always does it.
 
 | action   | fields                          | does |
 |----------|----------------------------------|------|
@@ -234,7 +287,8 @@ the footage, that music plays the set distance below the voice, that a failed
 narration run
 leaves the previous one intact, that unchanged narration is reused, that two
 demos made at the same time stay separate, and that out-of-date narration or
-footage is refused.
+footage is refused. The rehearsal is checked against pages with lookalike
+buttons, a click that does nothing, an expired login and more.
 
 It takes about a minute and needs Chromium and `ffmpeg` from the setup
 checklist, but no `.env`: narration is replaced with generated noise, so
@@ -250,6 +304,9 @@ the run as `failed-test-video`.
 
 - `config/` — per-environment settings (base URL, storageState path). No secrets committed.
 - `steps/` — your step list JSON files (the "direction" you write).
+- `.claude/skills/new-demo/` — instructions Claude Code follows to turn a description into a step list.
+- `scripts/check.ts` — rehearses a step list (see [Rehearsing](#rehearsing)); `scripts/page-listing.ts` finds the selectors it suggests.
+- `scripts/steps.ts`, `scripts/session.ts` — what each step does, and the browser it runs in. Shared by the rehearsal and the recording.
 - `scripts/preview-script.ts` — free, instant narration script preview (no API/browser calls) for reviewing a step list before running the real pipeline.
 - `scripts/tts.ts` — narration generation + timing measurement.
 - `scripts/capture.ts` — Playwright runner, paced to narration timing.
@@ -262,7 +319,7 @@ the run as `failed-test-video`.
 
 ## Current status
 
-`steps/example-flow.json` is a hand-written example to have something
-runnable out of the box. Writing your own step-list JSON by hand works today,
-but isn't the end goal. See [ROADMAP.md](ROADMAP.md) for design decisions and
-what's next.
+Describe a demo to Claude Code and it writes and rehearses the step list.
+Writing one by hand works too; `steps/example-flow.json` shows the format, for
+a made-up app. See [ROADMAP.md](ROADMAP.md) for design decisions and what's
+next.

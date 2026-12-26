@@ -32,16 +32,21 @@ they require.
   agent. storageState files are gitignored and should be treated as
   sensitive (equivalent to a live session token).
 
+- **Step lists come from a skill plus a script.** The `new-demo` Claude Code
+  skill does what needs judgment (understanding the request, choosing steps,
+  writing narration); `npm run check` does what has to be the same every time
+  (running steps, finding selectors that match one thing, stopping before
+  anything that sends, buys or deletes). A script alone would need its own
+  paid AI connection.
+
 ## What's next
 
-`steps/example-flow.json` was hand-written as a placeholder to have
-something runnable during initial scaffolding. It is **not** meant to be
-hand-authored going forward — that would defeat the "general direction in,
-video out" goal.
+Left out of the first version of the step-list generator:
 
-The next piece to build: a generator where you give plain-English direction
-and Claude Code (or similar) visits the real (non-prod, staging) environment
-using the saved storageState session, inspects the live DOM, resolves your
-direction into actual selectors/actions, and writes the step-list JSON
-automatically. This needs a real staging URL + logged-in session to build
-against.
+- Repairing an existing demo after its site changes.
+- New tabs, embedded frames and file uploads.
+- Showing a private app's login on camera, which needs a way to supply the
+  password without it being in the step list.
+
+Packaging the tool for others to install is
+[#21](https://github.com/gcstaublin/demo-narrator-5000/issues/21).

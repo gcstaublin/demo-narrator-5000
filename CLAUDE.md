@@ -8,11 +8,22 @@ line of either, ask the user for these seven things — don't default any of
 them silently. Most users driving this tool aren't developers and won't
 know these are configurable at all unless asked directly in plain
 language — don't rely on them knowing to dig into `meta` fields or
-README tables themselves.
+README tables themselves. The scenario comes first: it's what the user came
+with, and it often settles the rest.
 
-1. **Viewport.** Offer a few concrete presets (e.g. Desktop 1440x900,
+1. **The actual test scenario.** Never invent the route/flow/steps
+   yourself — ask what the user specifically wants demoed. If a step in
+   that scenario depends on external/asynchronous latency rather than
+   normal UI rendering — a message delivery, a reply, an async job, or
+   anything else whose real-world timing isn't under this tool's control —
+   use a `waitFor` step (see README's "Step list format") and ask how long
+   to allow before moving on, rather than relying on its 30s default. The
+   default exists for ordinary UI waits; a step like "wait for the
+   policyholder's reply" needs an explicit, larger `timeoutMs` because 30s
+   genuinely isn't enough there.
+2. **Viewport.** Offer a few concrete presets (e.g. Desktop 1440x900,
    Laptop 1280x800, Mobile 390x844) rather than just picking one.
-2. **TTS voice.** `scripts/tts.ts` hardcodes `alloy` as a fallback, but
+3. **TTS voice.** `scripts/tts.ts` hardcodes `alloy` as a fallback, but
    every demo can override it via `meta.voice`. Offer quick-pick options
    rather than silently using the fallback. As of mid-2026, OpenAI's docs
    for `gpt-4o-mini-tts` (the model this repo uses) say "for best quality,
@@ -24,23 +35,13 @@ README tables themselves.
    current voice set for this model: alloy, ash, ballad, coral, echo,
    fable, nova, onyx, sage, shimmer, verse, marin, cedar. Re-check
    OpenAI's TTS docs if this list looks stale.
-3. **Backing music.** None, an existing track in `assets/`, or a new file
+4. **Backing music.** None, an existing track in `assets/`, or a new file
    the user provides. Never assume silence or auto-detect without asking.
    If they want music, also ask how loud it should be next to the voice
    (`meta.musicVolume`): **standard** (the default, well below the voice),
    **quieter** or **louder**. Tracks are balanced against the narration
    automatically, so a loud track doesn't need "quieter" to compensate. If
    they change their mind after watching, only `npm run render` is needed.
-4. **The actual test scenario.** Never invent the route/flow/steps
-   yourself — ask what the user specifically wants demoed. If a step in
-   that scenario depends on external/asynchronous latency rather than
-   normal UI rendering — a message delivery, a reply, an async job, or
-   anything else whose real-world timing isn't under this tool's control —
-   use a `waitFor` step (see README's "Step list format") and ask how long
-   to allow before moving on, rather than relying on its 30s default. The
-   default exists for ordinary UI waits; a step like "wait for the
-   policyholder's reply" needs an explicit, larger `timeoutMs` because 30s
-   genuinely isn't enough there.
 5. **Captions.** Burned-in on-screen captions, on or off (`meta.captions`).
    Default is `false` if the user doesn't care — but ask, don't silently
    default. They sit in the margin below the footage, so if the user wants
@@ -84,12 +85,18 @@ section. The gap to avoid is conversational, not technical: the tool has
 always supported per-demo overrides; the failure mode is an agent picking
 values for the user instead of asking.
 
+To write the step list itself, use the `new-demo` skill
+(`.claude/skills/new-demo/SKILL.md`): it visits the site, finds selectors that
+work, and rehearses every step with `npm run check`.
+
 ## Script review before the expensive steps
 
 Writing the step list is cheap; `npm run capture` (drives a real browser)
 and `npm run render` (Remotion composite) are not, in time if nothing
-else. After drafting or editing a `steps/*.json` file and before running
-`npm run tts`, `npm run capture`, or `npm run render`:
+else. `npm run check` (the rehearsal) costs nothing and comes before the
+review, so the user only approves steps known to work. After drafting or
+editing a `steps/*.json` file and before running `npm run tts`,
+`npm run capture`, or `npm run render`:
 
 1. Paste the full ordered narration — every step's action + narration line
    — into the chat, or run `npm run preview -- steps/<file>.json` (reads

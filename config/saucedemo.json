@@ -1,5 +1,6 @@
 {
   "baseUrl": "https://www.saucedemo.com",
+  "testSite": true,
   "storageStatePath": "auth/saucedemo.storageState.json",
   "viewport": { "width": 1440, "height": 900 }
 }

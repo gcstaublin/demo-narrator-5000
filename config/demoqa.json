@@ -1,5 +1,6 @@
 {
   "baseUrl": "https://demoqa.com",
+  "testSite": true,
   "storageStatePath": null,
   "viewport": { "width": 1440, "height": 900 }
 }

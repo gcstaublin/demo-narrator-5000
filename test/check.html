@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Rehearsal test page</title>
+<!-- Things a step list can get wrong. Every click on a button is reported to
+     the server, so a test can tell what was really pressed. -->
+<body>
+<h1 id="title">Shop</h1>
+<div data-test="row-hat"><b>Hat</b> <button>Add</button></div>
+<div data-test="row-coat"><b>Coat</b> <button>Add</button></div>
+<button id="open" data-test="open-cart">Open cart</button>
+<button id="radix-:r1:">Help</button>
+<button id="late" hidden>Late</button>
+<button id="twice">Next</button>
+<button id="order">Place order</button>
+<button id="leave">Partner site</button>
+<button id="ask">Ask</button>
+<label>Full name <input id="full-name" /></label>
+<input type="password" id="secret" aria-label="Secret" />
+<textarea id="notes">typed-notes</textarea>
+<input type="date" id="date" />
+<select id="size"><option value="s">Small</option><option value="l">Large</option></select>
+<div id="result" role="status"></div>
+<script>
+  const byId = (id) => document.getElementById(id);
+  const say = (text) => (byId("result").textContent = text);
+  for (const button of document.querySelectorAll("button")) {
+    button.addEventListener("click", () => {
+      navigator.sendBeacon("/", JSON.stringify(button.textContent));
+    });
+  }
+  setTimeout(() => (byId("late").hidden = false), 1500);
+  byId("late").onclick = () => setTimeout(() => say("Late worked"), 1000);
+  byId("open").onclick = () => say("Cart open");
+  // Like a real shop's Confirm button that ignored the first click.
+  let presses = 0;
+  byId("twice").onclick = () => ++presses === 2 && say("Next worked");
+  byId("order").onclick = () => say("Ordered");
+  // Same server, but a different host as far as the browser is concerned.
+  byId("leave").onclick = () => (location.href = location.href.replace("127.0.0.1", "localhost"));
+  byId("ask").onclick = () => say(confirm("Really?") ? "Yes" : "No");
+  // Only pages opened with a login (see the test) are shown to it.
+  if (location.pathname === "/private" && localStorage.getItem("login") !== "good") {
+    document.body.innerHTML = '<h1>Welcome back</h1><input aria-label="Email"><input type="password">';
+  }
+</script>
