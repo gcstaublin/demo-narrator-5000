@@ -96,7 +96,8 @@ fails part-way, the clips it finished are kept for the next try.
 
 To get a fresh take of a line without changing its text, delete its clip and
 run `npm run tts` again. The run prints each reused clip's file name; delete
-the whole `output/<demo>/audio/` folder to redo them all. After any
+the whole `output/<demo>/audio/` folder to redo them all. If that run fails,
+the demo can't be rendered again until `npm run tts` succeeds. After any
 `npm run tts`, run `npm run capture` again before rendering.
 
 ## Step list format

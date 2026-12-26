@@ -291,6 +291,27 @@ describe("narration reuse", () => {
     assert.deepEqual(retry.requests, ["second three"]);
   });
 
+  test("a fresh take is never rendered with the old take's timing", async (t) => {
+    const ws = new Workspace();
+    t.after(() => ws.remove());
+    const first = await narrate(ws, [["s1", "Alpha"], ["s2", "Bravo"]]);
+    assert.equal(first.code, 0, first.output);
+    ws.write("output/demo/raw-capture.webm", "");
+
+    fs.rmSync(ws.clip("demo", "s1"));
+    const edited: Line[] = [["s1", "Alpha"], ["s2", "Bravo!"]];
+    const failedRun = await narrate(ws, edited, "alloy", { FAKE_TTS_FAIL_ON: "2" });
+    assert.notEqual(failedRun.code, 0);
+    assert.deepEqual(failedRun.requests, ["Alpha"]);
+    const render = await ws.run("render", ["steps/demo.json"]);
+    assert.notEqual(render.code, 0);
+    assert.match(render.output, /timing\.json not found/);
+
+    const retry = await narrate(ws, edited);
+    assert.equal(retry.code, 0, retry.output);
+    assert.deepEqual(retry.requests, ["Bravo!"]);
+  });
+
   test("an unplayable clip is reported and not kept for reuse", async (t) => {
     const ws = new Workspace();
     t.after(() => ws.remove());

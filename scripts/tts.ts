@@ -152,6 +152,16 @@ function clipName(text: string, voice: string): string {
   return `${createHash("sha256").update(key).digest("hex").slice(0, 16)}.mp3`;
 }
 
+// A missing clip that timing.json refers to was deleted to get a fresh take,
+// which won't be the same length. If a later line then fails, the old timing
+// would place the new take wrongly, so drop it: render refuses without one.
+function discardTimingThatUses(clipPath: string, timingPath: string) {
+  if (!fs.existsSync(timingPath)) return;
+  if (fs.readFileSync(timingPath, "utf-8").includes(path.basename(clipPath))) {
+    fs.rmSync(timingPath);
+  }
+}
+
 function getDurationSeconds(filePath: string): number {
   const out = execFileSync("ffprobe", [
     "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", filePath,
@@ -199,6 +209,7 @@ async function main() {
       console.log(`Reusing ${step.id}: ${clipPath}`);
     } else {
       console.log(`Synthesizing ${step.id}: "${step.narration}"`);
+      discardTimingThatUses(clipPath, out.timing);
       await synthesize(step.narration, clipPath, voice);
       generated++;
     }
