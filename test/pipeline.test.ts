@@ -732,10 +732,17 @@ describe("rehearsal", () => {
       assert.match(output, /STOPPED before order: .*--allow order/s);
       assert.deepEqual(pressed, []);
     }
+    const remove = { id: "remove", action: "click", selector: "#remove" };
+    const icon = { id: "icon", action: "click", selector: "#trash-icon" };
+    for (const step of [remove, icon]) {
+      const { code, output, pressed } = await rehearse([open, step]);
+      assert.equal(code, 2, output);
+      assert.deepEqual(pressed, []);
+    }
     const marked = { id: "cart", action: "click", selector: "#open", makesChanges: true };
     const other = await rehearse([open, { ...order, makesChanges: true }, marked], { args: ["--allow", "order"] });
     assert.equal(other.code, 2, other.output);
-    assert.match(other.output, /STOPPED before cart/);
+    assert.match(other.output, /STOPPED before cart.*do these once more: order/s);
     assert.deepEqual(other.pressed, ["Place order"]);
 
     const harmless = await rehearse([open, { ...order, makesChanges: false }]);
@@ -755,8 +762,12 @@ describe("rehearsal", () => {
       { id: "cart", action: "click", selector: "#open" },
     ]);
     assert.equal(left.code, 1);
-    assert.match(left.output, /FAILED at leave: the browser was taken to localhost/);
+    assert.match(left.output, /FAILED at (leave|cart): the browser was taken to localhost/);
     assert.deepEqual(left.pressed, ["Partner site"]);
+    const moving = await rehearse([{ ...open, path: "/moving" }, { id: "cart", action: "click", selector: "#open" }]);
+    assert.equal(moving.code, 1);
+    assert.match(moving.output, /FAILED at cart: the browser was taken to localhost/);
+    assert.deepEqual(moving.pressed, []);
   });
 
   test("a missing or expired login is named as the reason", async () => {
@@ -814,6 +825,36 @@ describe("rehearsal", () => {
     const { code, output } = await rehearse([open, { id: "ask", action: "click", selector: "#ask", expect: 'text="No"' }]);
     assert.equal(code, 0, output);
     assert.match(output, /WARNING: a browser pop-up \("Really\?"\) was answered with Cancel/);
+  });
+
+  test("it goes no slower than the recording, so both fail on the same step", async () => {
+    const steps = [{ ...open, path: "/eager" }, { id: "eager", action: "click", selector: "#eager", expect: 'text="Eager worked"', timeoutMs: 1000 }];
+    // As tts would write it for steps without narration.
+    ws.write("output/demo/timing.json", { steps: steps.map(({ id }) => ({ id, startSec: 0, durationSec: 0 })) });
+    fs.utimesSync(ws.path("output/demo/timing.json"), new Date(), new Date(Date.now() + 60_000));
+    for (const script of ["check", "capture"]) {
+      const { code, output, pressed } = await rehearse(steps, { script });
+      assert.equal(code, 1, `${script}: ${output}`);
+      assert.match(output, /what it should lead to never appeared/, script);
+      assert.deepEqual(pressed, ["Eager"], script);
+    }
+    fs.rmSync(ws.path("output/demo"), { recursive: true });
+  });
+
+  test("leaving a page with unsaved changes works, as in the recording", async () => {
+    const { code, output } = await rehearse([
+      { ...open, path: "/unsaved" },
+      { id: "name", action: "fill", selector: "#full-name", value: "Jane" },
+      { ...open, id: "home", expect: "#title" },
+    ]);
+    assert.equal(code, 0, output);
+    assert.doesNotMatch(output, /WARNING/);
+  });
+
+  test("something that never appears is counted as a warning", async () => {
+    const { code, output } = await rehearse([open, { id: "ghost", action: "waitFor", selector: "#ghost", timeoutMs: 300 }]);
+    assert.equal(code, 0, output);
+    assert.match(output, /WARNING: waitFor timed out.*with 1 warning/s);
   });
 
   test("mistakes in the file are listed without opening the site", async () => {

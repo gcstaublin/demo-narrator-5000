@@ -135,7 +135,8 @@ into fields is never printed, though the picture shows it (passwords as dots).
   live one. It also stops if the browser ends up on a different site.
 - It stops before a step marked `"makesChanges": true`, and before unmarked
   buttons with names like "Send" or "Place order", until you allow that step
-  by its id: `--allow <step-id>` (separate several with commas). Mark such a
+  by its id: `--allow <step-id>` (separate several with commas). Every run
+  with it allowed does the step again, and so does the recording. Mark such a
   button `"makesChanges": false` if it's harmless. The names it knows are
   English, so do mark steps yourself.
 

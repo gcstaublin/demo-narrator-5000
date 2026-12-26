@@ -57,12 +57,20 @@ confirmation. It must not be on screen beforehand. Don't use text that changes
 from run to run, such as an order number.
 
 **`makesChanges`.** Set it to `true` on any step that sends, buys, deletes,
-publishes or invites, or that saves something others will see. Every rehearsal
-and the recording do it again. The check stops before such a step. Then:
+publishes or invites, or that saves something others will see. The check stops
+before such a step.
 
-1. Tell the user what the step would really do, and ask.
-2. Only after a yes to that step, run with `--allow <step-id>`.
-3. If they say no, leave it, and say that this step and the ones after it
+Every check starts from the beginning, so **each run with `--allow` does the
+step again**: another order, another invitation. One yes covers one run.
+
+1. Tell the user what the step would really do, and that the recording will do
+   it once more. Ask.
+2. After a yes, run once with `--allow <step-id>`. Add `--page`, so that one
+   run shows what comes after it.
+3. Before any further run that would repeat it, ask again and say how many
+   times it has happened so far. To need fewer runs, write as many of the
+   remaining steps as you can from that one listing.
+4. If they say no, leave it, and say that this step and the ones after it
    haven't been rehearsed.
 
 The check also stops at unmarked buttons with names like "Submit". Mark those

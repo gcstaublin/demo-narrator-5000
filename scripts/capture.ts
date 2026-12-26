@@ -165,6 +165,7 @@ async function main() {
       baseUrl: config.baseUrl,
       typingMs,
       onTarget: () => recordCursorTarget(page, step, t, captureStart),
+      onWarning: (message) => console.warn(message),
     });
     await confirmExpected(page, step);
 

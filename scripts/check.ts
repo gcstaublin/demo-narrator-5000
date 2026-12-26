@@ -31,10 +31,10 @@ const KNOWN_FIELDS = [
 // Button names that usually mean something real happens. Only a backstop for a
 // step that should have been marked: the marking is what counts.
 const RISKY_NAME =
-  /\b(buy|pay|purchase|order now|place (your )?order|send|invite|submit|confirm|finish|publish|post|delete|erase|cancel (order|subscription|account)|transfer|donate|book|subscribe|unsubscribe)\b/i;
+  /\b(buy|pay|purchase|order now|place (your )?order|send|invite|submit|confirm|finish|publish|post|delete|erase|remove|archive|deactivate|complete (your )?(order|purchase|booking|payment)|cancel (order|subscription|account)|transfer|donate|book|subscribe|unsubscribe)\b/i;
 const FIND_TIMEOUT_MS = 15000;
 const SETTLE_TIMEOUT_MS = 3000;
-const GAP_MS = 400; // the least time capture.ts leaves after a step
+const DEFAULT_GAP_MS = 400; // must match capture.ts's DEFAULT_GAP_MS
 
 class NeedsPermission extends Error {}
 
@@ -78,9 +78,16 @@ function safeMessage(err: unknown, step: Step): string {
   return step.action === "fill" && step.value ? line.replaceAll(step.value, "...") : line;
 }
 
+/**
+ * Lets the page finish loading. Never between steps: the recording doesn't
+ * wait like this, so a step that needs it would pass here and fail there.
+ */
 async function settle(page: Page) {
   await page.waitForLoadState("networkidle", { timeout: SETTLE_TIMEOUT_MS }).catch(() => {});
-  await page.waitForTimeout(GAP_MS);
+}
+
+function showsLoginPage(page: Page): Promise<boolean> {
+  return page.locator("input[type=password]").filter({ visible: true }).count().then((n) => n > 0, () => false);
 }
 
 function assertOnTestSite(page: Page, config: Config) {
@@ -110,9 +117,19 @@ async function requirePermission(page: Page, step: Step, allowed: string[]) {
     throw new NeedsPermission("this step is marked as sending, buying or deleting something");
   }
   if (step.action !== "click") return;
-  const label = await page.locator(step.selector!).evaluate((el: any) =>
-    [el.innerText, el.getAttribute("aria-label"), el.title, el.tagName === "INPUT" && el.type !== "password" ? el.value : ""].join(" ")
-  );
+  const label = await page.locator(step.selector!).evaluate((el: any) => {
+    // The selector may point at something inside the button, like its icon.
+    const button = el.closest("button, a, summary, [role=button], [role=link], [role=menuitem]") ?? el;
+    const parts = [button.innerText, button.tagName === "INPUT" && ["submit", "button", "image"].includes(button.type) ? button.value : ""];
+    for (const node of [button, ...button.querySelectorAll("*")]) {
+      parts.push(node.getAttribute("aria-label"), node.getAttribute("title"), node.getAttribute("alt"));
+      if (node.tagName.toLowerCase() === "title") parts.push(node.textContent);
+    }
+    for (const id of (button.getAttribute("aria-labelledby") ?? "").split(/\s+/)) {
+      parts.push(id && button.getRootNode().getElementById(id)?.textContent);
+    }
+    return parts.filter(Boolean).join(" ");
+  });
   const word = label.match(RISKY_NAME)?.[0];
   if (word) {
     throw new NeedsPermission(
@@ -169,8 +186,13 @@ async function main() {
     console.warn(`  WARNING: ${message}`);
   };
   context.on("page", () => warn("this opened a new tab or window, which steps can't follow and the recording won't show"));
-  // Same as Playwright's own handling when nobody listens.
+  // Same as Playwright's own handling when nobody listens, as in the
+  // recording: "Leave this page?" is agreed to and anything else cancelled.
   page.on("dialog", (dialog) => {
+    if (dialog.type() === "beforeunload") {
+      dialog.accept().catch(() => {});
+      return;
+    }
     warn(`a browser pop-up ("${dialog.message()}") was answered with Cancel, as it will be in the recording`);
     dialog.dismiss().catch(() => {});
   });
@@ -197,43 +219,56 @@ async function main() {
         if (reason) warn(`${selector} ${reason}, so it may break when the site changes`);
       }
 
+      // Again, as the page may have moved on while the target was looked for.
+      if (step.action !== "goto") assertOnTestSite(page, config);
+      const stepStarted = Date.now();
+      const typingMs = step.action === "fill" ? typingDurationMs(step.value ?? "", 0) : 0;
       await performStep(page, step, {
         baseUrl: config.baseUrl,
-        typingMs: step.action === "fill" ? typingDurationMs(step.value ?? "", 0) : 0,
+        typingMs,
         onTarget: async () => {},
+        onWarning: (message) => warn(message.replace(`${step.id}: `, "")),
       });
       await confirmExpected(page, step);
-      await settle(page);
+      // The pause the recording makes after a step without narration, which is
+      // the soonest it could go on.
+      const budgetMs = typingMs + (step.postDelayMs ?? DEFAULT_GAP_MS);
+      await page.waitForTimeout(Math.max(0, budgetMs - (Date.now() - stepStarted)));
       assertOnTestSite(page, config);
       if (step.action === "waitFor") {
         const count = await page.locator(step.selector!).count();
         if (count > 1) throw new Error(`${step.selector} matches ${count} things, needs exactly 1`);
-        if (count === 0) warn("what it waits for never appeared");
       }
       // Using something on the page, or seeing what was expected, settles it.
       if (step.expect || (step.selector && step.action !== "waitFor")) provenSignedIn = true;
-      if (!provenSignedIn && step.action === "goto") {
-        if (await page.locator("input[type=password]").filter({ visible: true }).count()) {
-          throw new Error("the site is showing its login page");
-        }
+      if (i === steps.length - 1) {
+        await settle(page);
+        assertOnTestSite(page, config);
+        if (!provenSignedIn && (await showsLoginPage(page))) throw new Error("the site is showing its login page");
       }
     } catch (err) {
       if (err instanceof NeedsPermission) {
         exitCode = 2;
         console.error(
           `\nSTOPPED before ${step.id}: ${err.message}.\n` +
-            `Every step before it works. Ask the user, and only if they agree run again with: --allow ${[...allowed, step.id].join(",")}`
+            `Every step before it works. Ask the user, and only if they agree run again with: --allow ${[...allowed, step.id].join(",")}` +
+            (allowed.length ? `\nThat would also do these once more: ${allowed.join(", ")}` : "")
         );
       } else {
         exitCode = 1;
         console.error(`\nFAILED at ${step.id}: ${safeMessage(err, step).replace(`${step.id}: `, "")}`);
-        if (!provenSignedIn) console.error(`If the site is asking you to sign in, the saved login has expired. ${signInAgain}`);
+        if (!provenSignedIn) {
+          await settle(page);
+          const showing = await showsLoginPage(page);
+          console.error(`${showing ? "The site is asking you to sign in, so" : "If the site is asking you to sign in,"} the saved login has expired. ${signInAgain}`);
+        }
       }
       break;
     }
   }
 
   if (exitCode !== 0 || args.includes("--page")) {
+    await settle(page);
     const screenshot = path.join(demoPaths(stepFile).dir, "check.png");
     fs.mkdirSync(path.dirname(screenshot), { recursive: true });
     await page.screenshot({ path: screenshot }).catch(() => {});

@@ -13,6 +13,10 @@
 <button id="twice">Next</button>
 <button id="order">Place order</button>
 <button id="leave">Partner site</button>
+<button id="remove">Remove teammate</button>
+<button id="trash"><i id="trash-icon">x</i> Delete</button>
+<button id="eager">Eager</button>
+<div id="ghost" hidden>Ghost</div>
 <button id="ask">Ask</button>
 <label>Full name <input id="full-name" /></label>
 <input type="password" id="secret" aria-label="Secret" />
@@ -34,6 +38,20 @@
   // Like a real shop's Confirm button that ignored the first click.
   let presses = 0;
   byId("twice").onclick = () => ++presses === 2 && say("Next worked");
+  // Looks ready before it is, while the page is still busy loading.
+  if (location.pathname === "/eager") {
+    const busy = setInterval(() => fetch("/"), 200);
+    setTimeout(() => {
+      byId("eager").onclick = () => say("Eager worked");
+      clearInterval(busy);
+    }, 2000);
+  }
+  if (location.pathname === "/unsaved") addEventListener("beforeunload", (e) => e.preventDefault());
+  // Leaves for another host while the next step is looking for its button.
+  if (location.pathname === "/moving") {
+    byId("open").remove();
+    setTimeout(() => (location.href = location.href.replace("127.0.0.1", "localhost").replace("/moving", "/")), 1000);
+  }
   byId("order").onclick = () => say("Ordered");
   // Same server, but a different host as far as the browser is concerned.
   byId("leave").onclick = () => (location.href = location.href.replace("127.0.0.1", "localhost"));

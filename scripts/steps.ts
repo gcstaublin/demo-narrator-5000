@@ -67,7 +67,7 @@ function containsTyped(result: string, value: string): boolean {
 }
 
 // Replaces the target's text with `value`, visibly typed over `durationMs`.
-async function typeInto(page: Page, step: Step, durationMs: number) {
+async function typeInto(page: Page, step: Step, durationMs: number, onWarning: (message: string) => void) {
   const target = page.locator(step.selector!);
   const value = step.value ?? "";
   const type = await target.evaluate((el: any) => (el.control ?? el).type);
@@ -114,15 +114,23 @@ async function typeInto(page: Page, step: Step, durationMs: number) {
   // part-way.
   const result = await target.inputValue({ timeout: 1000 }).catch(() => null);
   if (result !== null && !containsTyped(result, value)) {
-    console.warn(`${step.id}: the field doesn't contain exactly what was typed — check the footage.`);
+    onWarning(`${step.id}: the field doesn't contain exactly what was typed — check the footage.`);
   }
 }
 
-/** Does what the step says. `onTarget` runs once its target can be measured. */
+/**
+ * Does what the step says. `onTarget` runs once its target can be measured;
+ * `onWarning` hears of trouble that doesn't stop the step.
+ */
 export async function performStep(
   page: Page,
   step: Step,
-  { baseUrl, typingMs, onTarget }: { baseUrl: string; typingMs: number; onTarget: () => Promise<void> }
+  { baseUrl, typingMs, onTarget, onWarning }: {
+    baseUrl: string;
+    typingMs: number;
+    onTarget: () => Promise<void>;
+    onWarning: (message: string) => void;
+  }
 ) {
   switch (step.action) {
     case "goto":
@@ -135,7 +143,7 @@ export async function performStep(
     }
     case "fill": {
       await onTarget();
-      await typeInto(page, step, typingMs);
+      await typeInto(page, step, typingMs, onWarning);
       break;
     }
     case "hover": {
@@ -177,7 +185,7 @@ export async function performStep(
           if (step.required) {
             throw new Error(`${message} — required step, aborting capture.`);
           }
-          console.warn(`${message} — proceeding anyway.`);
+          onWarning(`${message} — proceeding anyway.`);
         });
       break;
     case "scroll": {
