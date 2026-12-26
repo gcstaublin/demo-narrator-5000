@@ -67,6 +67,13 @@ export const DemoComposite: React.FC = () => {
     durationInFrames - introFrames - outroFrames
   );
 
+  // capture.ts records when each step really started (actualStartSec) and
+  // when its target was acted on (cursorSec). The planned startSec is only a
+  // fallback, for timing.json files captured before those fields existed.
+  const narratedSteps = ((timing as any).steps ?? [])
+    .filter((s: any) => s.narration)
+    .map((s: any) => ({ ...s, from: Math.round((s.actualStartSec ?? s.startSec) * FPS) }));
+
   // Playwright's clicks/fills never move a visible pointer, so capture.ts
   // records where each click/fill target sat (viewport coordinates) into
   // its timing entry — see the matching capture note there. Steps with no
@@ -75,7 +82,7 @@ export const DemoComposite: React.FC = () => {
   const cursorTargets: CursorTarget[] = ((timing as any).steps ?? [])
     .filter((s: any) => typeof s.cursorX === "number" && typeof s.cursorY === "number")
     .map((s: any) => ({
-      startSec: s.startSec,
+      startSec: s.cursorSec ?? s.actualStartSec ?? s.startSec,
       x: s.cursorX,
       y: s.cursorY,
       isClick: s.cursorAction === "click",
@@ -140,22 +147,26 @@ export const DemoComposite: React.FC = () => {
           <Video src={staticFile("raw-capture.mp4")} style={{ width: "100%", height: "100%" }} />
         </div>
 
-        <Audio src={staticFile("narration-track.mp3")} />
+        {narratedSteps
+          .filter((s: any) => s.audioFile)
+          .map((s: any) => (
+            <Sequence key={s.id} from={s.from} name={`narration-${s.id}`}>
+              <Audio src={staticFile(`narration/${s.audioFile.split("/").pop()}`)} />
+            </Sequence>
+          ))}
 
         <CursorOverlay targets={cursorTargets} scale={scale} left={left} top={top} />
 
         {showCaptions &&
-          timing.steps
-            .filter((s: any) => s.narration)
-            .map((s: any) => (
-              <Sequence
-                key={s.id}
-                from={Math.round(s.startSec * FPS)}
-                durationInFrames={Math.round((s.durationSec + 0.4) * FPS)}
-              >
-                <Caption text={s.narration} />
-              </Sequence>
-            ))}
+          narratedSteps.map((s: any) => (
+            <Sequence
+              key={s.id}
+              from={s.from}
+              durationInFrames={Math.round((s.durationSec + 0.4) * FPS)}
+            >
+              <Caption text={s.narration} />
+            </Sequence>
+          ))}
       </Sequence>
 
       {outroTitle && (

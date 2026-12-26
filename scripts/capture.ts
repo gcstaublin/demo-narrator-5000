@@ -5,7 +5,7 @@
  * Usage:
  *   npm run capture -- steps/example-flow.json --env staging
  */
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -62,6 +62,43 @@ function resolveGotoUrl(baseUrl: string, path: string | undefined): string {
   const trimmedBase = baseUrl.replace(/\/+$/, "");
   const normalizedPath = (path ?? "/").replace(/^\/+/, "");
   return new URL(normalizedPath ? `${trimmedBase}/${normalizedPath}` : trimmedBase).toString();
+}
+
+// Upper bound on scrolling a target into view purely to measure it.
+const CURSOR_SCROLL_TIMEOUT_MS = 1000;
+
+// Records where (viewport coordinates) and when (seconds into the recording)
+// the synthetic cursor should land for a step. Call it right before the real
+// action, except for hover (see there). The target is scrolled into view
+// first: Playwright's actions do that themselves, so a position measured
+// before it would be off-screen for anything below the fold.
+async function recordCursorTarget(
+  page: Page,
+  step: Step,
+  t: any,
+  captureStart: number
+) {
+  const target = page.locator(step.selector!);
+  if (step.action === "click") {
+    // A trial run scrolls and waits until the target can really be acted on
+    // (e.g. a button that is still disabled) without acting, so the ripple
+    // doesn't play before the click. If it times out, so would the action.
+    await target.click({ trial: true });
+  } else if (step.action !== "hover") {
+    // fill/select have no trial mode. scrollIntoViewIfNeeded also waits for
+    // the target to stop moving, which they don't need, so an element that
+    // never settles must not fail the capture here.
+    await target.waitFor();
+    await target
+      .scrollIntoViewIfNeeded({ timeout: CURSOR_SCROLL_TIMEOUT_MS })
+      .catch(() => {});
+  }
+  const box = await target.boundingBox();
+  if (!box || !t) return;
+  t.cursorX = Math.round(box.x + box.width / 2);
+  t.cursorY = Math.round(box.y + box.height / 2);
+  t.cursorAction = step.action;
+  t.cursorSec = (Date.now() - captureStart) / 1000;
 }
 
 async function main() {
@@ -186,6 +223,10 @@ async function main() {
   }
 
   const page = await context.newPage();
+  // Playwright starts recording when the page is created, so this is time
+  // zero of the footage. Every observed time written to timing.json is
+  // relative to it.
+  const captureStart = Date.now();
 
   const timingById = new Map(
     (timing?.steps ?? []).map((t: any) => [t.id, t])
@@ -196,13 +237,23 @@ async function main() {
   // to 2 minutes for a reply" deliberately does) run far longer than its
   // narration budget. Track real wall-clock time across the whole capture so
   // Root.tsx can size the composition to what actually happened instead of
-  // silently truncating to the narration track's length.
-  const captureStart = Date.now();
+  // silently truncating to the planned narration length.
 
   for (const step of steps) {
     console.log(`Executing ${step.id}: ${step.action}`);
     const actionStart = Date.now();
     const t = timingById.get(step.id) as any;
+    if (t) {
+      // When this step really began, as opposed to tts.ts's planned startSec.
+      // The composite places narration and captions by this, so a slow page
+      // delays them along with the footage instead of leaving them behind.
+      t.actualStartSec = (actionStart - captureStart) / 1000;
+      // Drop observations left over from an earlier capture of this timing.
+      delete t.cursorX;
+      delete t.cursorY;
+      delete t.cursorAction;
+      delete t.cursorSec;
+    }
 
     // For actions with an on-screen target, record where the target sits
     // (in viewport coordinates, same space as the recorded video) so the
@@ -214,33 +265,20 @@ async function main() {
         await page.goto(resolveGotoUrl(config.baseUrl, step.path));
         break;
       case "click": {
-        const box = await page.locator(step.selector!).boundingBox();
-        if (box && t) {
-          t.cursorX = Math.round(box.x + box.width / 2);
-          t.cursorY = Math.round(box.y + box.height / 2);
-          t.cursorAction = "click";
-        }
+        await recordCursorTarget(page, step, t, captureStart);
         await page.click(step.selector!);
         break;
       }
       case "fill": {
-        const box = await page.locator(step.selector!).boundingBox();
-        if (box && t) {
-          t.cursorX = Math.round(box.x + box.width / 2);
-          t.cursorY = Math.round(box.y + box.height / 2);
-          t.cursorAction = "fill";
-        }
+        await recordCursorTarget(page, step, t, captureStart);
         await page.fill(step.selector!, step.value ?? "");
         break;
       }
       case "hover": {
-        const box = await page.locator(step.selector!).boundingBox();
-        if (box && t) {
-          t.cursorX = Math.round(box.x + box.width / 2);
-          t.cursorY = Math.round(box.y + box.height / 2);
-          t.cursorAction = "hover";
-        }
+        // Measured after hovering, which has already scrolled and waited. A
+        // trial hover beforehand can stall the real one for seconds.
         await page.hover(step.selector!);
+        await recordCursorTarget(page, step, t, captureStart);
         // Dwell so a target's CSS :hover transition (the whole point of
         // this action) actually plays out on camera instead of flashing by
         // in a single frame.
@@ -251,12 +289,7 @@ async function main() {
         // <select> elements aren't fillable — Playwright's page.fill()
         // throws on anything but an <input>/<textarea>/[contenteditable].
         // selectOption() is the dedicated API, matched by value or label.
-        const box = await page.locator(step.selector!).boundingBox();
-        if (box && t) {
-          t.cursorX = Math.round(box.x + box.width / 2);
-          t.cursorY = Math.round(box.y + box.height / 2);
-          t.cursorAction = "select";
-        }
+        await recordCursorTarget(page, step, t, captureStart);
         await page.selectOption(step.selector!, step.value ?? "");
         break;
       }
@@ -310,10 +343,8 @@ async function main() {
     // narration clip, so the final composite doesn't need to time-warp
     // footage after the fact. The action itself (page load, click,
     // in-page transition animations) takes real, variable wall-clock time —
-    // if we added the full dwell on top of that unconditionally, every step
-    // would run longer than planned and the whole capture would drift later
-    // and later behind the narration track. Instead we only wait out
-    // whatever's left of the budget after the action's own elapsed time.
+    // so we only wait out whatever's left of the budget after the action's
+    // own elapsed time, rather than adding the full dwell on top of it.
     const narrationDurationMs =
       t && typeof t.durationSec === "number" ? t.durationSec * 1000 : 1200;
     // DEFAULT_GAP_MS must match scripts/tts.ts's fallback — see the comment
@@ -325,7 +356,7 @@ async function main() {
     const remainingMs = Math.max(0, budgetMs - elapsedMs);
     if (elapsedMs > budgetMs) {
       console.warn(
-        `${step.id}: action took ${elapsedMs}ms, longer than its ${budgetMs}ms budget — this step will run behind.`
+        `${step.id}: action took ${elapsedMs}ms, longer than its ${budgetMs}ms budget — later steps shift to match.`
       );
     }
     await page.waitForTimeout(remainingMs);

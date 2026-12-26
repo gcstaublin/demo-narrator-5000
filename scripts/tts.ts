@@ -1,11 +1,10 @@
 /**
  * Generates narration audio per step, measures each clip's duration, and
  * produces:
- *   - audio/step-N.mp3        (individual narration clips)
- *   - audio/narration-track.mp3  (stitched full track, silence-padded)
- *   - output/timing.json      (per-step start/end times, consumed by
- *                              capture.ts for pacing and remotion for
- *                              caption timing)
+ *   - audio/<step-id>.mp3     (individual narration clips)
+ *   - output/timing.json      (per-step planned times, consumed by
+ *                              capture.ts for pacing; capture.ts adds the
+ *                              observed times remotion places clips by)
  *
  * Requires OPENAI_API_KEY in .env.
  *
@@ -43,10 +42,8 @@ if (!apiKey || apiKey.startsWith("REPLACE_WITH_") || apiKey === "sk-...") {
 
 // Fallback gap when a step doesn't specify postDelayMs. Must match the same
 // fallback in scripts/capture.ts's `extraDelay` — both scripts build a
-// per-step time budget independently (this one for the audio track's silence
-// padding, that one for how long the browser dwells on-screen), and if the
-// two ever disagree, narration and footage will drift out of sync exactly
-// like the site-transition-latency bug this replaced.
+// per-step time budget independently (this one for the planned schedule, that
+// one for how long the browser dwells on-screen).
 const DEFAULT_GAP_MS = 400;
 const OPENAI_TTS_MODEL = "gpt-4o-mini-tts";
 const DEFAULT_VOICE = "alloy"; // used when a step list doesn't set meta.voice
@@ -167,43 +164,30 @@ async function main() {
     durationSec: number;
   }> = [];
 
-  let cursor = 0;
-  const concatListPath = "audio/concat-list.txt";
-  const concatLines: string[] = [];
+  // Clips are generated here and moved into audio/ only once all of them
+  // succeed. Otherwise a run that fails part-way (e.g. a quota error) would
+  // leave new clips beside the old timing.json, and a render would mix them.
+  const pendingDir = path.join("audio", ".pending");
+  fs.rmSync(pendingDir, { recursive: true, force: true });
+  fs.mkdirSync(pendingDir);
 
-  // Every step — narrated or silent — occupies real on-screen time in the
-  // capture (a click's settle delay, a scroll's pause, etc). The audio
-  // track's silence padding has to account for silent steps too, or the
-  // audio and video will drift apart step by step exactly like they did
-  // before this fix.
-  function silenceClipPath(stepId: string) {
-    return path.join("audio", `_silence-${stepId}.mp3`);
-  }
-  function writeSilence(seconds: number, outPath: string) {
-    execSync(
-      `ffmpeg -y -f lavfi -i anullsrc=r=44100:cl=stereo -t ${seconds} -q:a 9 "${outPath}"`
-    );
-  }
+  let cursor = 0;
 
   for (const step of steps) {
     const gapSec = (step.postDelayMs ?? DEFAULT_GAP_MS) / 1000;
 
     if (!step.narration) {
       timing.push({ id: step.id, startSec: cursor, durationSec: 0 });
-      if (gapSec > 0) {
-        const silPath = silenceClipPath(step.id);
-        writeSilence(gapSec, silPath);
-        concatLines.push(`file '${path.resolve(silPath)}'`);
-      }
       cursor += gapSec;
       continue;
     }
 
     const clipPath = path.join("audio", `${step.id}.mp3`);
     console.log(`Synthesizing ${step.id}: "${step.narration}"`);
-    await synthesize(step.narration, clipPath, voice);
+    const pendingPath = path.join(pendingDir, path.basename(clipPath));
+    await synthesize(step.narration, pendingPath, voice);
 
-    const duration = getDurationSeconds(clipPath);
+    const duration = getDurationSeconds(pendingPath);
 
     timing.push({
       id: step.id,
@@ -213,20 +197,13 @@ async function main() {
       durationSec: duration,
     });
 
-    concatLines.push(`file '${path.resolve(clipPath)}'`);
-    if (gapSec > 0) {
-      const silPath = silenceClipPath(step.id);
-      writeSilence(gapSec, silPath);
-      concatLines.push(`file '${path.resolve(silPath)}'`);
-    }
-
     cursor += duration + gapSec;
   }
 
-  fs.writeFileSync(concatListPath, concatLines.join("\n"));
-  execSync(
-    `ffmpeg -y -f concat -safe 0 -i "${concatListPath}" -c copy audio/narration-track.mp3`
-  );
+  for (const file of fs.readdirSync(pendingDir)) {
+    fs.renameSync(path.join(pendingDir, file), path.join("audio", file));
+  }
+  fs.rmSync(pendingDir, { recursive: true, force: true });
 
   // A card only renders if its own title is explicitly set — see the Meta
   // type's comment on why this doesn't fall back to meta.title.
@@ -272,7 +249,7 @@ async function main() {
   );
 
   console.log(`\nDone. Total narration length: ${cursor.toFixed(1)}s`);
-  console.log("Wrote audio/narration-track.mp3 and output/timing.json");
+  console.log("Wrote audio/*.mp3 and output/timing.json");
 }
 
 main().catch((err) => {
