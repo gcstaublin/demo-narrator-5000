@@ -68,7 +68,7 @@ npm run tts -- steps/example-flow.json
 npm run capture -- steps/example-flow.json --env staging
 
 # 3. Composite: real footage + voiceover + music + captions -> final MP4
-npm run render
+npm run render -- steps/example-flow.json
 ```
 
 `npm run preview` reads only the step list JSON — no OpenAI/Playwright/
@@ -76,15 +76,17 @@ Remotion calls — and prints each step's action + narration line with a
 rough duration estimate, so you can sanity-check the whole script before
 running anything that costs time or money.
 
-Output lands in `output/final.mp4`.
+The finished video lands in `output/<demo>/final.mp4`, where `<demo>` is the
+step list's file name: `steps/example-flow.json` →
+`output/example-flow/final.mp4`.
 
-**One demo at a time.** Every stage writes to fixed, unnamespaced paths
-(`audio/`, `output/timing.json`, `output/raw-capture.webm`, `public/`,
-`output/final.mp4`) regardless of which step-list file you ran. Starting a
-second demo before moving `output/final.mp4` elsewhere will overwrite it —
-or worse, mix one demo's audio with another's footage if you interleave
-runs. Move/rename `output/final.mp4` out before starting the next demo. See
-[ROADMAP.md](ROADMAP.md) for the planned per-demo namespacing fix.
+**Each demo has its own folder.** Everything generated for a demo (narration
+clips, recording, timing, final video) stays in `output/<demo>/`, so you can
+have several on the go without one overwriting or mixing with another. Pass
+the same step list to all three commands. Re-running a command for the same
+demo does replace that demo's earlier output, so copy `final.mp4` elsewhere
+if you want to keep a take. Two step lists with the same file name in
+different folders would share an output folder.
 
 ## Step list format
 
@@ -111,7 +113,7 @@ narration clip's length already provides.
 ### Per-demo config (`meta`)
 
 A step list's `meta` object can set config for that specific demo. These are
-resolved once by `npm run tts` and written into `output/timing.json`, which
+resolved once by `npm run tts` and written into the demo's `timing.json`, which
 `capture.ts`, `prepare-assets.sh`, and the Remotion composition all read from
 — so there's one place downstream steps look for "what this demo actually
 asked for," instead of duplicated or hardcoded values that can drift out of
@@ -135,7 +137,7 @@ sync with each other.
 | `logoPath`   | no logo — a path to an image file, shown above the title on both cards if set |
 
 Unlike the rest of this table, `env` isn't resolved by `npm run tts` into
-`output/timing.json` — it's read directly from the step list by
+`timing.json` — it's read directly from the step list by
 `npm run capture`, since which environment to load has to be known before
 `capture.ts` can even find `config/<env>.json`. The `--env` CLI flag always
 wins if passed; `meta.env` is only the default used when the flag is
@@ -205,13 +207,14 @@ page, then measures the finished video: narration and click ripples have to
 line up with what happens on screen, and the cursor has to land on its
 target, even with a slow page load, a button that's slow to enable, and a
 field that never stops moving. It also checks that a failed narration run
-leaves the previous one intact, and that out-of-date narration or footage is
+leaves the previous one intact, that two demos made at the same time stay
+separate, and that out-of-date narration or footage is
 refused.
 
 It takes about a minute and needs Chromium and `ffmpeg` from the setup
 checklist, but no `.env`: narration is replaced with generated noise, so
-OpenAI is never called. Everything runs in a temporary copy, so a demo in
-progress in `audio/`, `output/` or `public/` isn't touched. If a full-pipeline
+OpenAI is never called. Everything runs in a temporary copy, so your own
+demos in `output/` aren't touched. If a full-pipeline
 check fails, that copy is kept and its path printed so you can watch the video.
 
 GitHub runs the same tests on every pull request
@@ -226,7 +229,7 @@ the run as `failed-test-video`.
 - `scripts/tts.ts` — narration generation + timing measurement.
 - `scripts/capture.ts` — Playwright runner, paced to narration timing.
 - `remotion/` — compositing project; imports the *real* captured video as background.
-- `public/` — gitignored; staged by `scripts/prepare-assets.sh` right before rendering (Remotion serves static assets from here, at the project root).
+- `output/` — gitignored; one folder per demo with everything generated for it.
 - `test/` — automated tests, plus the local page and stand-in narration they use (see [Tests](#tests)).
 - `auth/` — one-time login scripts to produce storageState files (gitignored output).
 

@@ -102,10 +102,10 @@ After `npm run render` finishes successfully, ask the user whether to
 save this take to `local-renders/<name>/` as a local copy (see the
 existing `grantland-v1`/`v2`/`v3`-style naming in that directory for
 precedent — an incrementing suffix per attempt at the same demo). If yes,
-copy `output/final.mp4` (and `output/timing.json` if useful for reference)
-into that directory yourself. If no, leave it in `output/final.mp4` as-is
-— remember the "one demo at a time" caveat below before starting another
-demo.
+copy `output/<demo>/final.mp4` (and `output/<demo>/timing.json` if useful
+for reference) into that directory yourself. If no, leave it where it is.
+`<demo>` is the step list's file name; other demos have their own folders,
+but re-rendering the same demo replaces its `final.mp4`.
 
 ## Demo files stay local, not committed
 
@@ -140,6 +140,10 @@ Review each PR before it's merged, in this order:
 5. Reply to each comment with what changed and how it was checked, then
    resolve it. If the user decides against a fix, say that in the reply.
 6. Leave merging to the user.
+7. Once the user says it's merged: switch to `main`, pull, confirm the PR's
+   commits are there, then delete the merged local branch with
+   `git branch -d` (never `-D`, which skips git's check for unmerged work).
+   Leave other branches, and the copy on GitHub, alone unless asked.
 
 ## Stress-testing against live third-party sites
 

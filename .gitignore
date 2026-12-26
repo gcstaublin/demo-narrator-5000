@@ -3,6 +3,7 @@ node_modules/
 auth/*.storageState.json
 auth/*.sessionStorage.json
 output/
+# from before each demo had its own folder in output/
 audio/
 /public/
 *.log
