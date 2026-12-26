@@ -2,7 +2,8 @@
 <meta charset="utf-8" />
 <title>Pipeline test page</title>
 <!-- Every target has its own solid colour, so a test can tell from the
-     recording alone whether the cursor is on it. #marker starts black and then
+     recording alone whether the cursor is on it. Buttons contain no red, so
+     the yellow click ripple stands out on them. #marker starts black and then
      alternates red and green, one change per click, which shows when each
      click really happened (even one so early that black was never recorded). -->
 <style>
@@ -13,8 +14,8 @@
   #moving { top: 240px; background: #00ff00; animation: sway 0.6s infinite alternate linear; }
   #choice { top: 360px; background: #ff0000; }
   #card { top: 480px; background: #ff00ff; }
-  #below { top: 1800px; background: #0000ff; }
-  #late { top: 1920px; background: #0000ff; }
+  #below { top: 1800px; background: #0080ff; }
+  #late { top: 1920px; background: #000080; }
   @keyframes sway { from { transform: translateX(0); } to { transform: translateX(40px); } }
 </style>
 <div id="marker"></div>

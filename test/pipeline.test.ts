@@ -20,11 +20,11 @@ const MAX_SYNC_ERROR_SEC = 0.2;
 // Longer than the first step's narration, so every later step runs late.
 const PAGE_DELAY_MS = 3000;
 
-const BLUE: Rgb = [0, 0, 255];
+// Must match test/page.html, and differ by more than near() tolerates.
 const TARGET_COLORS: Record<string, Rgb> = {
-  "#start": BLUE,
-  "#below": BLUE,
-  "#late": BLUE,
+  "#start": [0, 0, 255],
+  "#below": [0, 128, 255],
+  "#late": [0, 0, 128],
   "#moving": [0, 255, 0],
   "#choice": [255, 0, 0],
   "#card": [255, 0, 255],
@@ -158,7 +158,7 @@ describe("full pipeline", () => {
       const { cursorX, cursorY } = timing.steps.find((s: any) => s.id === step.id);
       const { x, y } = toVideo(cursorX, cursorY);
       // Up and left of the cursor's tip, clear of the arrow itself. The
-      // ripple is yellow and the buttons blue, so it shows as red rising.
+      // ripple is yellow and the buttons have no red, so it shows as red rising.
       const reds = colorOverTime(ws.path("output/final.mp4"), x - 2, y - 2, 4, FPS).map(([r]) => r);
       const from = Math.round((i ? clicks[i - 1] + 0.8 : clicks[0] - 1) * FPS);
       const frame = reds.findIndex((r, f) => f >= from && r - reds[f - 1] > 60);

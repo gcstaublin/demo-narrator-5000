@@ -125,6 +125,22 @@ Never commit directly to `main`. Check the current branch before making
 changes; if on `main`, create a descriptively named branch first, push it,
 and open a PR rather than pushing to `main` directly.
 
+## Code review on every PR
+
+Review each PR before it's merged, in this order:
+
+1. Run `npm test`, then open the PR.
+2. Run a code review of the PR (`/code-review <PR#> --comment`), which
+   posts each finding as a comment on the line it's about. Where practical,
+   reproduce a finding before posting it.
+3. Report the same findings in chat, in plain language, and **wait for the
+   user to agree before fixing anything**. If there are none, say so.
+4. Fix what was agreed, rerun `npm test` plus a check that reproduces each
+   finding, and push to the same PR.
+5. Reply to each comment with what changed and how it was checked, then
+   resolve it. If the user decides against a fix, say that in the reply.
+6. Leave merging to the user.
+
 ## Stress-testing against live third-party sites
 
 If pointing this tool at a real external site (not your own app) for
