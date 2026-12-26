@@ -348,6 +348,26 @@ describe("safeguards", () => {
     assert.match(output, /has been modified since/);
   });
 
+  test("capture saves its own recording, not one a failed run left behind", async (t) => {
+    const ws = new Workspace();
+    const server = await startServer(0);
+    t.after(() => {
+      server.close();
+      ws.remove();
+    });
+    ws.write("config/test.json", { baseUrl: server.baseUrl, viewport: VIEWPORT });
+    ws.write("steps/demo.json", { meta: { env: "test" }, steps: [{ id: "open", action: "goto", path: "/" }] });
+    // Listed before any name Playwright picks.
+    ws.write("output/demo/video-tmp/0.webm", "leftover");
+    const { code, output } = await ws.run("capture", ["steps/demo.json"]);
+    assert.equal(code, 0, output);
+    const saved = ws.path("output/demo/raw-capture.webm");
+    assert.notEqual(fs.readFileSync(saved, "latin1"), "leftover", "saved the leftover recording");
+    const lastColor = colorOverTime(saved, VIEWPORT.width - 100, 300, 10, FPS).at(-1);
+    assert.ok(lastColor && near(lastColor, [128, 128, 128]), `recording does not show the page (sees ${lastColor})`);
+    assert.ok(!fs.existsSync(ws.path("output/demo/video-tmp")), "leftovers were not cleaned up");
+  });
+
   test("render refuses footage recorded before the current narration", async (t) => {
     const ws = new Workspace();
     t.after(() => ws.remove());

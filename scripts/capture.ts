@@ -379,8 +379,10 @@ async function main() {
     )
   );
 
-  // Playwright names the recorded file automatically; find and normalize
-  // it. prepare-assets.sh refuses to render when timing.json is newer than
+  // Playwright names the recorded file automatically, so ask it for this
+  // page's own file rather than looking in the folder: a capture that failed
+  // part-way leaves its recording there, and that must never be saved as this
+  // one. prepare-assets.sh refuses to render when timing.json is newer than
   // raw-capture.webm (its signal that npm run tts ran after the last
   // capture, so footage pacing is stale) — but timing.json's
   // viewport/duration writeback above always touches it once more at the
@@ -393,13 +395,9 @@ async function main() {
   // timing.json's own mtime, not the clock: a Date only has whole
   // milliseconds, so "now" can land just before a file written in the same
   // millisecond, and Linux's bash compares finely enough to notice.
-  const files = fs.readdirSync(out.videoTmp);
-  const recorded = files.find((f) => f.endsWith(".webm"));
+  const recorded = await page.video()?.path();
   if (!recorded) throw new Error("No recording produced.");
-  fs.renameSync(
-    path.join(out.videoTmp, recorded),
-    out.rawCapture
-  );
+  fs.renameSync(recorded, out.rawCapture);
   const afterTiming = new Date(fs.statSync(timingPath).mtimeMs + 2);
   fs.utimesSync(out.rawCapture, afterTiming, afterTiming);
   fs.rmSync(out.videoTmp, { recursive: true, force: true });
