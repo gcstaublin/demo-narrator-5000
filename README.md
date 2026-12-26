@@ -177,8 +177,8 @@ one track (say, `chill.mp3` and `techno.mp3` for different demos):
   skip auto-detection (so having other demos' tracks sitting in `assets/`
   doesn't accidentally pull one in)
 
-`npm run render` measures how loud the music and the narration are, then sets
-the music a fixed distance below the voice, so a loud track and a soft one end
+`npm run render` measures how loud the narration is, and the part of the music
+that the video plays, then sets the music a fixed distance below the voice, so a loud track and a soft one end
 up at about the same level. `musicVolume` sets that distance: `"standard"` is
 20 decibels, `"quieter"` 26 and `"louder"` 14. A number sets it exactly, and
 higher is quieter. A track is never played louder than the original file.

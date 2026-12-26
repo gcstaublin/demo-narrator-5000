@@ -24,27 +24,32 @@ export function musicGapDb(setting: unknown): number {
   );
 }
 
-/** Overall loudness of some audio files played one after another. */
-function loudness(files: string[]): number {
-  const filter = `${files.map((_, i) => `[${i}:a]`).join("")}concat=n=${files.length}:v=0:a=1,ebur128`;
+/** Overall loudness of some audio, given as ffmpeg inputs, played one after another. */
+function loudness(inputs: string[][]): number {
+  const filter = `${inputs.map((_, i) => `[${i}:a]`).join("")}concat=n=${inputs.length}:v=0:a=1,ebur128`;
   const { status, stderr } = spawnSync(
     "ffmpeg",
-    ["-hide_banner", "-nostats", ...files.flatMap((f) => ["-i", f]), "-filter_complex", filter, "-f", "null", "-"],
+    ["-hide_banner", "-nostats", ...inputs.flat(), "-filter_complex", filter, "-f", "null", "-"],
     { encoding: "utf-8", maxBuffer: 1e9 }
   );
   // It also prints running values; the last one covers everything.
   const last = [...(stderr ?? "").matchAll(/\bI:\s+(\S+) LUFS/g)].at(-1);
   if (status !== 0 || !last) {
-    throw new Error(`Could not measure the loudness of ${files.join(", ")}:\n${stderr?.slice(-1000)}`);
+    throw new Error(`Could not measure the loudness of ${inputs.map((i) => i.at(-1)).join(", ")}:\n${stderr?.slice(-1000)}`);
   }
   return Math.max(SILENCE_LUFS, Number(last[1]));
 }
 
-/** The volume (0 to 1) to play `track` at. Never louder than the original. */
-export function musicVolume(track: string, narrationClips: string[], gapDb: number): number {
-  const music = loudness([track]);
+/**
+ * The volume (0 to 1) to play `track` at, in a video lasting `videoSec`.
+ * Never louder than the original.
+ */
+export function musicVolume(track: string, narrationClips: string[], gapDb: number, videoSec: number): number {
+  // Only what the video plays: the start of a long track, or a short one
+  // repeated. The rest of the track may be much louder or softer.
+  const music = loudness([["-stream_loop", "-1", "-t", String(videoSec), "-i", track]]);
   if (music <= SILENCE_LUFS) return 0;
-  const measured = narrationClips.length ? loudness(narrationClips) : SILENCE_LUFS;
+  const measured = narrationClips.length ? loudness(narrationClips.map((clip) => ["-i", clip])) : SILENCE_LUFS;
   const narration = measured <= SILENCE_LUFS ? TYPICAL_NARRATION_LUFS : measured;
   return Math.min(1, 10 ** ((narration - gapDb - music) / 20));
 }

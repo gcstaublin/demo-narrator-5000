@@ -146,7 +146,8 @@ describe("full pipeline", () => {
     ws.write("steps/other.json", OTHER_DEMO);
     writeImage(ws.path("assets/green background.png"), "0x00ff00");
     // Much softer than the narration, so a fixed volume would leave it too quiet.
-    writeNoise(ws.path("assets/soft.wav"), 0.2, 30);
+    // The loud part comes after the video has ended, so it mustn't count.
+    writeNoise(ws.path("assets/soft.wav"), [0.2, 60], [0.95, 60]);
     const musicGain = () => JSON.parse(fs.readFileSync(ws.path("output/other/render-props.json"), "utf-8")).musicGain;
     const scale = `--scale=${RENDER_SCALE}`;
     for (const [script, ...args] of [
@@ -290,7 +291,7 @@ describe("music volume", () => {
     const ws = new Workspace();
     t.after(() => ws.remove());
     const noise = (name: string, amplitude: number, seconds = 3) => {
-      writeNoise(ws.path(name), amplitude, seconds);
+      writeNoise(ws.path(name), [amplitude, seconds]);
       return ws.path(name);
     };
     const voice = [noise("voice1.wav", 0.5), noise("voice2.wav", 0.5)];
@@ -298,15 +299,32 @@ describe("music volume", () => {
       assert.ok(Math.abs(actual / expected - 1) < 0.05, `${what}: ${actual}, not ${expected}`);
     // A track as loud as the voice needs a tenth of its volume to be 20 dB
     // below it, one half as loud needs twice that, and so on.
-    near(musicVolume(noise("same.wav", 0.5), voice, 20), 0.1, "same loudness");
-    near(musicVolume(noise("soft.wav", 0.25), voice, 20), 0.2, "softer track");
-    near(musicVolume(noise("same2.wav", 0.5), voice, 26), 0.05, "bigger gap");
-    assert.equal(musicVolume(noise("faint.wav", 0.01), voice, 20), 1);
-    assert.equal(musicVolume(noise("silent.wav", 0), voice, 20), 0);
+    near(musicVolume(noise("same.wav", 0.5), voice, 20, 3), 0.1, "same loudness");
+    near(musicVolume(noise("soft.wav", 0.25), voice, 20, 3), 0.2, "softer track");
+    near(musicVolume(noise("same2.wav", 0.5), voice, 26, 3), 0.05, "bigger gap");
+    assert.equal(musicVolume(noise("faint.wav", 0.01), voice, 20, 3), 1);
+    assert.equal(musicVolume(noise("silent.wav", 0), voice, 20, 3), 0);
     // Nothing to measure against, so a typical voice stands in.
-    const typical = musicVolume(ws.path("same.wav"), [], 20);
+    const typical = musicVolume(ws.path("same.wav"), [], 20, 3);
     assert.ok(typical > 0 && typical < 0.5, `without narration: ${typical}`);
-    assert.equal(musicVolume(ws.path("same.wav"), [noise("short.wav", 0.5, 0.1)], 20), typical);
+    assert.equal(musicVolume(ws.path("same.wav"), [noise("short.wav", 0.5, 0.1)], 20, 3), typical);
+  });
+
+  test("only the part of the track that the video plays counts", (t) => {
+    const ws = new Workspace();
+    t.after(() => ws.remove());
+    const [voice, softStart, loudStart] = ["voice.wav", "soft-start.wav", "loud-start.wav"].map((f) => ws.path(f));
+    writeNoise(voice, [0.5, 3]);
+    writeNoise(softStart, [0.25, 5], [0.9, 20]);
+    writeNoise(loudStart, [0.5, 5], [0.25, 5]);
+    const near = (actual: number, expected: number) =>
+      assert.ok(Math.abs(actual / expected - 1) < 0.05, `${actual}, not ${expected}`);
+    near(musicVolume(softStart, [voice], 20, 5), 0.2);
+    near(musicVolume(loudStart, [voice], 20, 5), 0.1);
+    // Playing 15s of a 10s track repeats its loud start, so that counts twice.
+    const once = musicVolume(loudStart, [voice], 20, 10);
+    const repeated = musicVolume(loudStart, [voice], 20, 15);
+    assert.ok(repeated < once * 0.98, `repeating it: ${repeated}, once: ${once}`);
   });
 
   test("the setting takes a name or a number, and rejects anything else", () => {
