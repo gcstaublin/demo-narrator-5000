@@ -1,5 +1,6 @@
 {
   "baseUrl": "https://staging.yourapp.example.com",
+  "testSite": true,
   "storageStatePath": "auth/staging.storageState.json",
   "viewport": { "width": 1440, "height": 900 }
 }

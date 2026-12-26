@@ -653,3 +653,225 @@ describe("safeguards", () => {
     assert.match(output, /output\/demo\/timing\.json not found/);
   });
 });
+
+describe("rehearsal", () => {
+  const LOGIN = "auth/test.storageState.json";
+  let ws: Workspace;
+  let server: Awaited<ReturnType<typeof startServer>>;
+  const open = { id: "open", action: "goto", path: "/" };
+  const config = (extra = {}) => ({ baseUrl: server.baseUrl, testSite: true, viewport: VIEWPORT, ...extra });
+
+  before(async () => {
+    server = await startServer(0, "check.html");
+    ws = new Workspace();
+  });
+  after(() => {
+    server.close();
+    ws.remove();
+  });
+
+  /** Rehearses these steps; also returns the buttons that were really pressed. */
+  async function rehearse(steps: unknown[], { args = [] as string[], settings = {}, script = "check" } = {}) {
+    ws.write("config/test.json", config(settings));
+    ws.write("steps/demo.json", { meta: { env: "test" }, steps });
+    server.reports.length = 0;
+    const result = await ws.run(script, ["steps/demo.json", ...args]);
+    return { ...result, pressed: [...server.reports] };
+  }
+
+  test("a working step list passes, and leaves the demo's files alone", async () => {
+    ws.write("output/demo/timing.json", "old timing");
+    ws.write("output/demo/final.mp4", "old video");
+    const { code, output, pressed } = await rehearse([
+      { ...open, expect: "#title" },
+      { id: "late", action: "click", selector: "#late", expect: 'text="Late worked"' },
+      { id: "name", action: "fill", selector: "#full-name", value: "Jane Doe" },
+      { id: "size", action: "select", selector: "#size", value: "l" },
+      { id: "cart", action: "click", selector: '[data-test="open-cart"]' },
+    ]);
+    assert.equal(code, 0, output);
+    assert.match(output, /PASSED: all 5 steps/);
+    assert.match(output, /only known not to fail: cart/);
+    assert.deepEqual(pressed, ["Late", "Open cart"]);
+    assert.equal(fs.readFileSync(ws.path("output/demo/timing.json"), "utf-8"), "old timing");
+    assert.equal(fs.readFileSync(ws.path("output/demo/final.mp4"), "utf-8"), "old video");
+    fs.rmSync(ws.path("output/demo"), { recursive: true });
+  });
+
+  test("a selector that matches several things is refused, and nothing is clicked", async () => {
+    const { code, output, pressed } = await rehearse([open, { id: "add", action: "click", selector: "text=Add" }]);
+    assert.equal(code, 1);
+    assert.match(output, /FAILED at add: text=Add matches 2 things/);
+    assert.deepEqual(pressed, []);
+  });
+
+  test("a click that does nothing is caught, in the rehearsal and the recording", async () => {
+    const steps = [open, { id: "next", action: "click", selector: "#twice", expect: 'text="Next worked"', timeoutMs: 1000 }];
+    for (const script of ["check", "capture"]) {
+      const { code, output, pressed } = await rehearse(steps, { script });
+      assert.notEqual(code, 0, script);
+      assert.match(output, /what it should lead to never appeared/, script);
+      assert.deepEqual(pressed, ["Next"], script);
+    }
+    const twice = await rehearse([open, { id: "first", action: "click", selector: "#twice" }, { ...steps[1] }]);
+    assert.equal(twice.code, 0, twice.output);
+  });
+
+  test("an expectation that was already met proves nothing", async () => {
+    const { code, output, pressed } = await rehearse([open, { id: "cart", action: "click", selector: "#open", expect: "#title" }]);
+    assert.equal(code, 1);
+    assert.match(output, /already on screen beforehand/);
+    assert.deepEqual(pressed, []);
+  });
+
+  test("steps that change something wait for permission, step by step", async () => {
+    const order = { id: "order", action: "click", selector: "#order", expect: 'text="Ordered"' };
+    for (const step of [order, { ...order, makesChanges: true }]) {
+      const { code, output, pressed } = await rehearse([open, step]);
+      assert.equal(code, 2, output);
+      assert.match(output, /STOPPED before order: .*--allow order/s);
+      assert.deepEqual(pressed, []);
+    }
+    const remove = { id: "remove", action: "click", selector: "#remove" };
+    const icon = { id: "icon", action: "click", selector: "#trash-icon" };
+    for (const step of [remove, icon]) {
+      const { code, output, pressed } = await rehearse([open, step]);
+      assert.equal(code, 2, output);
+      assert.deepEqual(pressed, []);
+    }
+    const marked = { id: "cart", action: "click", selector: "#open", makesChanges: true };
+    const other = await rehearse([open, { ...order, makesChanges: true }, marked], { args: ["--allow", "order"] });
+    assert.equal(other.code, 2, other.output);
+    assert.match(other.output, /STOPPED before cart.*do these once more: order/s);
+    assert.deepEqual(other.pressed, ["Place order"]);
+
+    const harmless = await rehearse([open, { ...order, makesChanges: false }]);
+    assert.equal(harmless.code, 0, harmless.output);
+  });
+
+  test("it only runs on a site marked as a test site, and stops on leaving it", async () => {
+    for (const testSite of [undefined, false, "false"]) {
+      const { code, output } = await rehearse([open], { settings: { testSite } });
+      assert.equal(code, 1);
+      assert.match(output, /Not rehearsing on/);
+      assert.doesNotMatch(output, /1\/1/);
+    }
+    const left = await rehearse([
+      open,
+      { id: "leave", action: "click", selector: "#leave" },
+      { id: "cart", action: "click", selector: "#open" },
+    ]);
+    assert.equal(left.code, 1);
+    assert.match(left.output, /FAILED at (leave|cart): the browser was taken to localhost/);
+    assert.deepEqual(left.pressed, ["Partner site"]);
+    const moving = await rehearse([{ ...open, path: "/moving" }, { id: "cart", action: "click", selector: "#open" }]);
+    assert.equal(moving.code, 1);
+    assert.match(moving.output, /FAILED at cart: the browser was taken to localhost/);
+    assert.deepEqual(moving.pressed, []);
+  });
+
+  test("a missing or expired login is named as the reason", async () => {
+    const settings = { storageStatePath: LOGIN };
+    const steps = [{ ...open, path: "/private" }];
+    const saved = (login: string) => ({ cookies: [], origins: [{ origin: server.baseUrl, localStorage: [{ name: "login", value: login }] }] });
+    const missing = await rehearse(steps, { settings });
+    assert.equal(missing.code, 1);
+    assert.match(missing.output, /capture-login\.ts --env test/);
+    ws.write(LOGIN, saved("expired"));
+    const expired = await rehearse(steps, { settings });
+    assert.equal(expired.code, 1);
+    assert.match(expired.output, /saved login has expired.*capture-login\.ts --env test/s);
+    ws.write(LOGIN, saved("good"));
+    // Has a password field of its own, so expect says which page it is.
+    const good = await rehearse([{ ...steps[0], expect: 'text="Shop"' }], { settings });
+    assert.equal(good.code, 0, good.output);
+  });
+
+  test("what's typed is never printed, even when typing fails", async () => {
+    const value = "test-secret-value";
+    const typed = { id: "secret", action: "fill", selector: "#secret", value };
+    const worked = await rehearse([open, typed], { args: ["--page"] });
+    assert.equal(worked.code, 0, worked.output);
+    assert.match(worked.output, /password field "Secret"/);
+    assert.match(worked.output, /textbox ""\n +#notes/);
+    // Set in one go, so Playwright's own error quotes all of it.
+    const failed = await rehearse([open, { ...typed, selector: "#date" }]);
+    assert.equal(failed.code, 1);
+    for (const { output } of [worked, failed]) {
+      assert.ok(!output.includes(value), output);
+      assert.doesNotMatch(output, /typed-notes/);
+    }
+  });
+
+  test("each suggested selector finds the right thing, sturdiest kind first", async () => {
+    const { code, output } = await rehearse([open], { args: ["--page"] });
+    assert.equal(code, 0, output);
+    const suggestions = [...output.matchAll(/^  (\S.*)\n      (.+)$/gm)].map((m) => [m[1], m[2]]);
+    const forItem = (name: string) => suggestions.filter(([item]) => item === name).map(([, selector]) => selector);
+    assert.deepEqual(forItem('button "Open cart"'), ['[data-test="open-cart"]']);
+    assert.deepEqual(forItem('button "Ask"'), ["#ask"]);
+    assert.deepEqual(forItem('button "Help"'), ['role=button[name="Help"]']);
+    assert.deepEqual(forItem('text field "Full name"'), ["#full-name"]);
+    const adds = forItem('button "Add"');
+    assert.equal(adds.length, 2);
+    for (const [i, row] of ["row-hat", "row-coat"].entries()) {
+      assert.ok(adds[i].startsWith(`[data-test="${row}"] >`), adds[i]);
+      assert.match(adds[i], /fragile: depends on position/);
+    }
+    assert.match(output, /options: "s" \(Small\), "l" \(Large\)/);
+  });
+
+  test("browser pop-ups are pointed out", async () => {
+    const { code, output } = await rehearse([open, { id: "ask", action: "click", selector: "#ask", expect: 'text="No"' }]);
+    assert.equal(code, 0, output);
+    assert.match(output, /WARNING: a browser pop-up \("Really\?"\) was answered with Cancel/);
+  });
+
+  test("it goes no slower than the recording, so both fail on the same step", async () => {
+    const steps = [{ ...open, path: "/eager" }, { id: "eager", action: "click", selector: "#eager", expect: 'text="Eager worked"', timeoutMs: 1000 }];
+    // As tts would write it for steps without narration.
+    ws.write("output/demo/timing.json", { steps: steps.map(({ id }) => ({ id, startSec: 0, durationSec: 0 })) });
+    fs.utimesSync(ws.path("output/demo/timing.json"), new Date(), new Date(Date.now() + 60_000));
+    for (const script of ["check", "capture"]) {
+      const { code, output, pressed } = await rehearse(steps, { script });
+      assert.equal(code, 1, `${script}: ${output}`);
+      assert.match(output, /what it should lead to never appeared/, script);
+      assert.deepEqual(pressed, ["Eager"], script);
+    }
+    fs.rmSync(ws.path("output/demo"), { recursive: true });
+  });
+
+  test("leaving a page with unsaved changes works, as in the recording", async () => {
+    const { code, output } = await rehearse([
+      { ...open, path: "/unsaved" },
+      { id: "name", action: "fill", selector: "#full-name", value: "Jane" },
+      { ...open, id: "home", expect: "#title" },
+    ]);
+    assert.equal(code, 0, output);
+    assert.doesNotMatch(output, /WARNING/);
+  });
+
+  test("something that never appears is counted as a warning", async () => {
+    const { code, output } = await rehearse([open, { id: "ghost", action: "waitFor", selector: "#ghost", timeoutMs: 300 }]);
+    assert.equal(code, 0, output);
+    assert.match(output, /WARNING: waitFor timed out.*with 1 warning/s);
+  });
+
+  test("mistakes in the file are listed without opening the site", async () => {
+    const { code, output } = await rehearse([
+      { id: "a", action: "click" },
+      { id: "a", action: "press", selector: "#x" },
+      { id: "b", action: "click", selector: "#order", makeChanges: true },
+    ]);
+    assert.equal(code, 1);
+    for (const problem of [/a: click needs "selector"/, /two steps have this id/, /unknown action "press"/, /unknown setting "makeChanges"/, /first step must be a goto/]) {
+      assert.match(output, problem);
+    }
+  });
+
+  test("the example step list is valid", async () => {
+    const { steps } = JSON.parse(fs.readFileSync("steps/example-flow.json", "utf-8"));
+    const { output } = await rehearse(steps, { settings: { testSite: false } });
+    assert.match(output, /Not rehearsing on/);
+  });
+});
