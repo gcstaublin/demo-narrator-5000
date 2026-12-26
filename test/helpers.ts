@@ -59,6 +59,11 @@ export class Workspace {
     return JSON.parse(fs.readFileSync(this.path("output", demo, "timing.json"), "utf-8"));
   }
 
+  /** The narration clip a demo uses for a step. */
+  clip(demo: string, stepId: string): string {
+    return this.path(this.timing(demo).steps.find((s: any) => s.id === stepId).audioFile);
+  }
+
   /** Runs an npm script here. Resolves (never rejects) with code and output. */
   run(script: string, args: string[] = [], env: Record<string, string> = {}) {
     return new Promise<{ code: number | null; output: string }>((resolve, reject) => {
