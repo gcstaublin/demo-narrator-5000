@@ -112,7 +112,7 @@ narration clip's length already provides.
 |----------|----------------------------------|------|
 | `goto`   | `path`                          | Navigate to `path`, resolved against the env's `baseUrl`. |
 | `click`  | `selector`                      | Click the element matching `selector`. |
-| `fill`   | `selector`, `value`             | Type `value` into the element matching `selector`. |
+| `fill`   | `selector`, `value`             | Replace the text in the element matching `selector` with `value`, typed visibly at about 12 characters a second. Longer values are sped up to take 3 seconds, or as long as the step's narration if that's longer. Pickers (dates, times, colors, sliders) are set in one go. |
 | `wait`   | `ms`                            | Pause for `ms` (default 500), no page interaction. |
 | `waitFor` | `selector`, `timeoutMs` (optional), `required` (optional) | Wait for the element matching `selector` to become visible, up to `timeoutMs` (default 30000). Unlike `wait`, this moves on as soon as the condition is met instead of always burning the full duration — and by default it never throws: if the element doesn't show up in time, a warning is logged and the demo proceeds anyway. Set `required: true` for preconditions where proceeding without it would just produce a broken recording further downstream (e.g. confirming a login actually succeeded before continuing) — this aborts the capture immediately with a clear error instead of failing later with a confusing, unrelated-looking timeout. |
 | `scroll` | `amount`, `x`, `y` (all optional) | Scroll the page by `amount` px (default 400) via a mouse wheel event at `(x, y)` — defaults to roughly the left-third of the viewport, useful for pages with independently-scrolling panels. |
@@ -218,7 +218,8 @@ Runs the real pipeline (narration → capture → render) against a small local
 page, then measures the finished video: narration and click ripples have to
 line up with what happens on screen, and the cursor has to land on its
 target, even with a slow page load, a button that's slow to enable, and a
-field that never stops moving. It also checks that a failed narration run
+field that never stops moving. It also checks that text is typed at a readable
+speed and ends up right in different kinds of field, that a failed narration run
 leaves the previous one intact, that unchanged narration is reused, that two
 demos made at the same time stay separate, and that out-of-date narration or
 footage is refused.
@@ -240,6 +241,7 @@ the run as `failed-test-video`.
 - `scripts/preview-script.ts` — free, instant narration script preview (no API/browser calls) for reviewing a step list before running the real pipeline.
 - `scripts/tts.ts` — narration generation + timing measurement.
 - `scripts/capture.ts` — Playwright runner, paced to narration timing.
+- `scripts/typing.ts` — how fast `fill` steps type.
 - `remotion/` — compositing project; imports the *real* captured video as background.
 - `output/` — gitignored; one folder per demo with everything generated for it.
 - `test/` — automated tests, plus the local page and stand-in narration they use (see [Tests](#tests)).

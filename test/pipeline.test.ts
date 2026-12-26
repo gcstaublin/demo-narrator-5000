@@ -237,6 +237,119 @@ describe("full pipeline", () => {
   });
 });
 
+describe("typing", () => {
+  type Change = { id: string; value: string; at: number };
+  const LONG = "A long value that would drag at normal speed. ".repeat(6).trim();
+  const NARRATION_SEC = 5;
+  const FILLS: Record<string, string> = {
+    prefilled: "new text",
+    plain: "Jane Doe 👩‍👩‍👧",
+    long: LONG,
+    narrated: LONG,
+    lines: "one\ntwo",
+    number: "-12.5",
+    date: "2026-12-26",
+    late: "ready",
+    rich: "new",
+    opener: "Lisbon",
+    emptied: "",
+    stolen: "lost",
+    password: "test-secret",
+    redrawn: "4!!!!",
+    phone: "5551234567",
+  };
+  let output: string;
+  let changes: Change[];
+  const shown = (id: string) => changes.filter((c) => c.id === id).map((c) => c.value);
+  const seconds = (id: string) => {
+    const times = changes.filter((c) => c.id === id).map((c) => c.at);
+    return (times[times.length - 1] - times[0]) / 1000;
+  };
+
+  before(async () => {
+    const ws = new Workspace();
+    const server = await startServer(0, "typing.html");
+    try {
+      const fills = Object.entries(FILLS).map(([id, value]) => ({ id, action: "fill", selector: `#${id}`, value }));
+      const steps = [{ id: "open", action: "goto" }, ...fills, { id: "end", action: "click", selector: "#end" }, { id: "settle", action: "wait" }];
+      ws.write("config/test.json", { baseUrl: server.baseUrl, viewport: VIEWPORT });
+      ws.write("steps/typing.json", { meta: { env: "test" }, steps });
+      // As tts would write it: every step silent but one.
+      ws.write("output/typing/timing.json", {
+        steps: steps.map(({ id }) => ({ id, startSec: 0, durationSec: id === "narrated" ? NARRATION_SEC : 0 })),
+      });
+      const result = await ws.run("capture", ["steps/typing.json"]);
+      output = result.output;
+      assert.equal(result.code, 0, output);
+      assert.equal(server.reports.length, 1, "the page never reported back");
+      changes = server.reports[0];
+    } finally {
+      server.close();
+      ws.remove();
+    }
+  });
+
+  test("text appears one character at a time, at a readable speed", () => {
+    assert.deepEqual(shown("prefilled").at(-1), "new text");
+    const steps = shown("plain");
+    assert.equal(steps.at(-1), FILLS.plain);
+    assert.equal(steps[0], "J");
+    // A busy machine may merge a few characters, but not most of them.
+    assert.ok(steps.length >= 7, `only ${steps.length} changes seen: ${steps}`);
+    assert.ok(!steps.some((v) => v.endsWith("👩")), "an emoji was typed in pieces");
+    const sec = seconds("plain");
+    assert.ok(sec > 0.55 && sec < 1.3, `took ${sec.toFixed(2)}s`);
+  });
+
+  test("long text is sped up to 3 seconds, or to the narration if longer", () => {
+    for (const [id, expected] of [["long", 3], ["narrated", NARRATION_SEC]] as const) {
+      assert.equal(shown(id).at(-1), LONG);
+      const sec = seconds(id);
+      assert.ok(Math.abs(sec - expected) < 0.5, `${id}: took ${sec.toFixed(2)}s, expected about ${expected}s`);
+    }
+  });
+
+  test("the finished text stays up before the next step", () => {
+    const last = changes.filter((c) => c.id === "long").at(-1)!;
+    const next = changes.find((c) => c.id === "narrated")!;
+    assert.ok(next.at - last.at > 250, `only ${Math.round(next.at - last.at)}ms`);
+  });
+
+  test("existing text is replaced without the field ever being empty", () => {
+    assert.equal(shown("prefilled")[0], "n");
+    assert.equal(shown("number").at(-1), "-12.5");
+    assert.ok(!shown("number").includes(""));
+    assert.equal(shown("rich").at(-1), "new");
+    assert.deepEqual(shown("emptied"), [""]);
+  });
+
+  test("fields that aren't plain text boxes still get their value", () => {
+    assert.equal(shown("lines").at(-1), "one\ntwo");
+    assert.deepEqual(shown("submitted"), []);
+    assert.deepEqual(shown("date"), ["2026-12-26"]);
+    assert.equal(shown("late").at(-1), "ready");
+    assert.equal(shown("overlay").at(-1), "Lisbon");
+  });
+
+  test("a password never spills into another field when focus moves", () => {
+    assert.deepEqual(shown("visible"), []);
+    assert.equal(shown("password").at(-1), "test-secret");
+    assert.ok(shown("password").length > 2, "it wasn't typed visibly before that");
+  });
+
+  test("missing symbols are reported, but not punctuation the field added", () => {
+    assert.deepEqual(shown("redrawn"), ["4"]);
+    assert.match(output, /redrawn: the field doesn't contain exactly what was typed/);
+    assert.equal(shown("phone").at(-1), "(555) 123-4567");
+    assert.doesNotMatch(output, /(phone|password): the field/);
+  });
+
+  test("text that ends up in the wrong place is reported", () => {
+    assert.match(output, /stolen: the field doesn't contain exactly what was typed/);
+    assert.doesNotMatch(output, /(prefilled|plain|long|narrated|lines|number|late|rich|emptied): the field/);
+  });
+});
+
 describe("narration reuse", () => {
   type Line = [id: string, narration: string];
 

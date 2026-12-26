@@ -9,6 +9,7 @@ import { chromium, type Page } from "playwright";
 import fs from "node:fs";
 import path from "node:path";
 import { demoPaths } from "./demo-paths";
+import { splitCharacters, typingDurationMs } from "./typing";
 
 const args = process.argv.slice(2);
 const stepFile = args[0];
@@ -100,6 +101,74 @@ async function recordCursorTarget(
   t.cursorY = Math.round(box.y + box.height / 2);
   t.cursorAction = step.action;
   t.cursorSec = (Date.now() - captureStart) / 1000;
+}
+
+// Inputs whose value is picked rather than typed. They reject partial values,
+// so fill() has to set them in one go.
+const PICKER_INPUT_TYPES = ["color", "date", "datetime-local", "month", "range", "time", "week"];
+
+// Whether a field ended up with all of `value`, in order. Spacing is ignored,
+// and so is punctuation the field added itself, as in "(555) 123-4567".
+function containsTyped(result: string, value: string): boolean {
+  const wanted = Array.from(value.replace(/\s/g, ""));
+  let found = 0;
+  for (const char of result.replace(/\s/g, "")) {
+    if (char === wanted[found]) found++;
+    else if (/[\p{L}\p{N}]/u.test(char)) return false;
+  }
+  return found === wanted.length;
+}
+
+// Replaces the target's text with `value`, visibly typed over `durationMs`.
+async function typeInto(page: Page, step: Step, durationMs: number) {
+  const target = page.locator(step.selector!);
+  const value = step.value ?? "";
+  const type = await target.evaluate((el: any) => (el.control ?? el).type);
+  if (PICKER_INPUT_TYPES.includes(type)) {
+    await target.fill(value);
+    return;
+  }
+
+  // fill() types the opening character: it waits for the field to be
+  // editable, replaces what's there without first emptying it (which some
+  // apps react to), and leaves the caret at the end. A number field refuses
+  // a lone "-" or ".", so there the opening runs up to the first digit.
+  const chars = splitCharacters(value);
+  let typed = type === "number" ? Math.max(1, value.search(/\d/) + 1) : 1;
+  await target.fill(chars.slice(0, typed).join(""));
+
+  // The rest goes to whatever has focus, as with a real keyboard, because
+  // some fields hand over to another one (e.g. a search overlay) once used.
+  // insertText rather than key presses, so a line break in the value can't
+  // submit the form.
+  const delayMs = durationMs / Math.max(1, chars.length - 1);
+  const start = Date.now();
+  while (typed < chars.length) {
+    await page.waitForTimeout(Math.max(0, start + typed * delayMs - Date.now()));
+    // Except passwords: if focus has moved (e.g. a login page focusing its
+    // email field late), the rest would be readable in the footage.
+    if (type === "password") {
+      const focused = await target.evaluate((el: any) => {
+        const field = el.control ?? el;
+        return field.getRootNode().activeElement === field;
+      });
+      if (!focused) {
+        await target.fill(value);
+        break;
+      }
+    }
+    // Usually one character; more if the page can't keep up with the pace.
+    const due = Math.max(typed + 1, Math.floor((Date.now() - start) / delayMs) + 1);
+    await page.keyboard.insertText(chars.slice(typed, due).join(""));
+    typed = due;
+  }
+
+  // Typing takes long enough for a page to move focus or redraw the field
+  // part-way.
+  const result = await target.inputValue({ timeout: 1000 }).catch(() => null);
+  if (result !== null && !containsTyped(result, value)) {
+    console.warn(`${step.id}: the field doesn't contain exactly what was typed — check the footage.`);
+  }
 }
 
 async function main() {
@@ -254,6 +323,11 @@ async function main() {
       delete t.cursorSec;
     }
 
+    const narrationDurationMs =
+      t && typeof t.durationSec === "number" ? t.durationSec * 1000 : 1200;
+    const typingMs =
+      step.action === "fill" ? typingDurationMs(step.value ?? "", narrationDurationMs) : 0;
+
     // For actions with an on-screen target, record where the target sits
     // (in viewport coordinates, same space as the recorded video) so the
     // Remotion composite can draw a synthetic cursor traveling between real
@@ -270,7 +344,7 @@ async function main() {
       }
       case "fill": {
         await recordCursorTarget(page, step, t, captureStart);
-        await page.fill(step.selector!, step.value ?? "");
+        await typeInto(page, step, typingMs);
         break;
       }
       case "hover": {
@@ -344,13 +418,13 @@ async function main() {
     // in-page transition animations) takes real, variable wall-clock time —
     // so we only wait out whatever's left of the budget after the action's
     // own elapsed time, rather than adding the full dwell on top of it.
-    const narrationDurationMs =
-      t && typeof t.durationSec === "number" ? t.durationSec * 1000 : 1200;
+    // Typing counts as part of the budget, so the finished text always stays
+    // up for the gap before the next step, even with no narration.
     // DEFAULT_GAP_MS must match scripts/tts.ts's fallback — see the comment
     // there for why the two have to agree.
     const DEFAULT_GAP_MS = 400;
     const extraDelay = step.postDelayMs ?? DEFAULT_GAP_MS;
-    const budgetMs = narrationDurationMs + extraDelay;
+    const budgetMs = Math.max(narrationDurationMs, typingMs) + extraDelay;
     const elapsedMs = Date.now() - actionStart;
     const remainingMs = Math.max(0, budgetMs - elapsedMs);
     if (elapsedMs > budgetMs) {
