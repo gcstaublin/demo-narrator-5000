@@ -88,6 +88,17 @@ demo does replace that demo's earlier output, so copy `final.mp4` elsewhere
 if you want to keep a take. Two step lists with the same file name in
 different folders would share an output folder.
 
+**Unchanged narration is reused.** Re-running `npm run tts` only generates
+lines that are new or edited, so the rest cost nothing and keep sounding the
+same. Changing `meta.voice` regenerates every line; switching back reuses the
+earlier clips. Moving or renaming steps doesn't regenerate anything. If a run
+fails part-way, the clips it finished are kept for the next try.
+
+To get a fresh take of a line without changing its text, delete its clip and
+run `npm run tts` again. The run prints each reused clip's file name; delete
+the whole `output/<demo>/audio/` folder to redo them all. After any
+`npm run tts`, run `npm run capture` again before rendering.
+
 ## Step list format
 
 Each entry in a `steps/*.json` file's `steps` array is one browser action.
@@ -207,15 +218,15 @@ page, then measures the finished video: narration and click ripples have to
 line up with what happens on screen, and the cursor has to land on its
 target, even with a slow page load, a button that's slow to enable, and a
 field that never stops moving. It also checks that a failed narration run
-leaves the previous one intact, that two demos made at the same time stay
-separate, and that out-of-date narration or footage is
-refused.
+leaves the previous one intact, that unchanged narration is reused, that two
+demos made at the same time stay separate, and that out-of-date narration or
+footage is refused.
 
 It takes about a minute and needs Chromium and `ffmpeg` from the setup
 checklist, but no `.env`: narration is replaced with generated noise, so
 OpenAI is never called. Everything runs in a temporary copy, so your own
-demos in `output/` aren't touched. If a full-pipeline
-check fails, that copy is kept and its path printed so you can watch the video.
+demos in `output/` aren't touched. If a full-pipeline check fails, that copy
+is kept and its path printed so you can watch the video.
 
 GitHub runs the same tests on every pull request
 (`.github/workflows/test.yml`). If they fail there, the video is attached to

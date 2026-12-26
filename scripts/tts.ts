@@ -1,7 +1,8 @@
 /**
  * Generates narration audio per step, measures each clip's duration, and
  * produces, in output/<step file name>/:
- *   - audio/<step-id>.mp3     (individual narration clips)
+ *   - audio/<hash>.mp3        (one narration clip per distinct line, reused
+ *                              by later runs until its text or voice changes)
  *   - timing.json             (per-step planned times, consumed by
  *                              capture.ts for pacing; capture.ts adds the
  *                              observed times remotion places clips by)
@@ -15,7 +16,8 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import "dotenv/config";
 import { demoPaths } from "./demo-paths";
 
@@ -133,17 +135,30 @@ async function synthesize(text: string, outPath: string, voice: string) {
     );
   }
 
-  const buffer = Buffer.from(await res.arrayBuffer());
-  fs.writeFileSync(outPath, buffer);
+  // A clip's presence means "done, don't pay for it again", so it only gets
+  // its real name once it's complete and known to be playable.
+  const partialPath = `${outPath}.partial.mp3`;
+  fs.writeFileSync(partialPath, Buffer.from(await res.arrayBuffer()));
+  getDurationSeconds(partialPath);
+  fs.renameSync(partialPath, outPath);
+}
+
+// Named after everything that determines how a clip sounds. Editing a line or
+// changing voice therefore gives a new file and never replaces one that an
+// existing timing.json refers to, while renaming or reordering steps still
+// finds the clips already made.
+function clipName(text: string, voice: string): string {
+  const key = JSON.stringify([OPENAI_TTS_MODEL, voice, text]);
+  return `${createHash("sha256").update(key).digest("hex").slice(0, 16)}.mp3`;
 }
 
 function getDurationSeconds(filePath: string): number {
-  const out = execSync(
-    `ffprobe -v error -show_entries format=duration -of csv=p=0 "${filePath}"`
-  )
-    .toString()
-    .trim();
-  return parseFloat(out);
+  const out = execFileSync("ffprobe", [
+    "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", filePath,
+  ]);
+  const duration = parseFloat(out.toString());
+  if (!(duration > 0)) throw new Error(`Narration clip has no audio: ${filePath}`);
+  return duration;
 }
 
 async function main() {
@@ -165,14 +180,9 @@ async function main() {
     durationSec: number;
   }> = [];
 
-  // Clips are generated here and moved into audio/ only once all of them
-  // succeed. Otherwise a run that fails part-way (e.g. a quota error) would
-  // leave new clips beside the old timing.json, and a render would mix them.
-  const pendingDir = path.join(out.audio, ".pending");
-  fs.rmSync(pendingDir, { recursive: true, force: true });
-  fs.mkdirSync(pendingDir);
-
   let cursor = 0;
+  let generated = 0;
+  let reused = 0;
 
   for (const step of steps) {
     const gapSec = (step.postDelayMs ?? DEFAULT_GAP_MS) / 1000;
@@ -183,12 +193,17 @@ async function main() {
       continue;
     }
 
-    const clipPath = path.join(out.audio, `${step.id}.mp3`);
-    console.log(`Synthesizing ${step.id}: "${step.narration}"`);
-    const pendingPath = path.join(pendingDir, path.basename(clipPath));
-    await synthesize(step.narration, pendingPath, voice);
+    const clipPath = path.join(out.audio, clipName(step.narration, voice));
+    if (fs.existsSync(clipPath)) {
+      reused++;
+      console.log(`Reusing ${step.id}: ${clipPath}`);
+    } else {
+      console.log(`Synthesizing ${step.id}: "${step.narration}"`);
+      await synthesize(step.narration, clipPath, voice);
+      generated++;
+    }
 
-    const duration = getDurationSeconds(pendingPath);
+    const duration = getDurationSeconds(clipPath);
 
     timing.push({
       id: step.id,
@@ -200,11 +215,6 @@ async function main() {
 
     cursor += duration + gapSec;
   }
-
-  for (const file of fs.readdirSync(pendingDir)) {
-    fs.renameSync(path.join(pendingDir, file), path.join(out.audio, file));
-  }
-  fs.rmSync(pendingDir, { recursive: true, force: true });
 
   // A card only renders if its own title is explicitly set — see the Meta
   // type's comment on why this doesn't fall back to meta.title.
@@ -250,7 +260,8 @@ async function main() {
   );
 
   console.log(`\nDone. Total narration length: ${cursor.toFixed(1)}s`);
-  console.log(`Wrote ${out.audio}/*.mp3 and ${out.timing}`);
+  console.log(`Narration clips: ${generated} generated, ${reused} reused`);
+  console.log(`Wrote ${out.timing}`);
 }
 
 main().catch((err) => {

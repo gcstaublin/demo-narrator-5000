@@ -172,7 +172,7 @@ describe("full pipeline", () => {
   check("narration is heard as its step happens on screen", () => {
     const track = readAudio(ws.path("output/demo/final.mp4"));
     CLICKS.forEach((step, i) => {
-      const { atSec, match } = findClip(readAudio(ws.path(`output/demo/audio/${step.id}.mp3`)), track);
+      const { atSec, match } = findClip(readAudio(ws.clip("demo", step.id)), track);
       assert.ok(match > CLIP_PRESENT, `${step.id}: narration not found in the video (match ${match.toFixed(2)})`);
       // "late" starts talking on time, then waits for its button.
       if (step.id !== "late") assertInSync(atSec, clicks[i], `${step.id} narration vs click`);
@@ -213,8 +213,8 @@ describe("full pipeline", () => {
     const video = ws.path("output/other/final.mp4");
     const track = readAudio(video);
     for (const { id } of OTHER_DEMO.steps) {
-      const own = findClip(readAudio(ws.path(`output/other/audio/${id}.mp3`)), track);
-      const foreign = findClip(readAudio(ws.path(`output/demo/audio/${id}.mp3`)), track);
+      const own = findClip(readAudio(ws.clip("other", id)), track);
+      const foreign = findClip(readAudio(ws.clip("demo", id)), track);
       assert.ok(own.match > CLIP_PRESENT, `${id}: its narration is missing (match ${own.match.toFixed(2)})`);
       assert.ok(foreign.match < CLIP_PRESENT, `${id}: has the other demo's narration`);
     }
@@ -226,45 +226,90 @@ describe("full pipeline", () => {
   });
 });
 
-describe("safeguards", () => {
-  const threeSteps = (label: string) => ({
-    steps: ["one", "two", "three"].map((id) => ({
-      id,
-      action: "wait",
-      narration: `${label} ${id}`,
-    })),
-  });
+describe("narration reuse", () => {
+  type Line = [id: string, narration: string];
 
-  test("a narration run that fails part-way leaves the previous one intact", async (t) => {
+  /** Runs tts on these lines; returns the text of each request it paid for. */
+  async function narrate(ws: Workspace, lines: Line[], voice = "alloy", env = {}) {
+    ws.write("steps/demo.json", {
+      meta: { voice },
+      steps: lines.map(([id, narration]) => ({ id, action: "wait", narration })),
+    });
+    ws.write("requests.log", "");
+    const result = await ws.run("tts", ["steps/demo.json"], {
+      FAKE_TTS_LOG: ws.path("requests.log"),
+      ...env,
+    });
+    const requests = fs.readFileSync(ws.path("requests.log"), "utf-8").split("\n").filter(Boolean);
+    return { ...result, requests };
+  }
+
+  test("only new or edited lines are generated, or all of them for a new voice", async (t) => {
     const ws = new Workspace();
     t.after(() => ws.remove());
-    const snapshot = () =>
-      ["audio/one.mp3", "audio/two.mp3", "audio/three.mp3", "timing.json"].map((f) =>
-        fs.readFileSync(ws.path("output/demo", f)).toString("base64")
-      );
+    const expectRequests = async (lines: Line[], voice: string, expected: string[], why: string) => {
+      const { code, output, requests } = await narrate(ws, lines, voice);
+      assert.equal(code, 0, output);
+      assert.deepEqual(requests, expected, why);
+      const steps = ws.timing("demo").steps;
+      assert.deepEqual(steps.map((s: any) => [s.id, s.narration]), lines);
+      for (const s of steps) assert.ok(fs.existsSync(ws.path(s.audioFile)), `${s.id}: clip missing`);
+    };
 
-    ws.write("steps/demo.json", threeSteps("first"));
-    const first = await ws.run("tts", ["steps/demo.json"]);
-    assert.equal(first.code, 0, first.output);
-    const original = snapshot();
-
-    ws.write("steps/demo.json", threeSteps("second"));
-    const failedRun = await ws.run("tts", ["steps/demo.json"], { FAKE_TTS_FAIL_ON: "3" });
-    assert.notEqual(failedRun.code, 0);
-    assert.match(failedRun.output, /429/);
-    assert.deepEqual(snapshot(), original);
-
-    const retry = await ws.run("tts", ["steps/demo.json"]);
-    assert.equal(retry.code, 0, retry.output);
-    snapshot().forEach((file, i) => assert.notEqual(file, original[i]));
+    const lines: Line[] = [["s1", "Alpha"], ["s2", "Bravo"], ["s3", "Charlie"]];
+    await expectRequests(lines, "alloy", ["Alpha", "Bravo", "Charlie"], "first run");
+    await expectRequests(lines, "alloy", [], "nothing changed");
+    const bravo = ws.clip("demo", "s2");
+    const edited: Line[] = [["s1", "Alpha"], ["s2", "Bravo!"], ["s3", "Charlie"]];
+    await expectRequests(edited, "alloy", ["Bravo!"], "one line edited");
+    assert.notEqual(ws.clip("demo", "s2"), bravo);
+    // A step added in the middle, renumbering the ones after it, whose line
+    // is also a repeat of another.
+    const inserted: Line[] = [["s1", "Alpha"], ["s2", "Alpha"], ["s3", "Bravo!"], ["s4", "Charlie"]];
+    await expectRequests(inserted, "alloy", [], "steps renumbered");
+    await expectRequests(lines, "nova", ["Alpha", "Bravo", "Charlie"], "voice changed");
   });
 
+  test("a run that fails part-way keeps the previous narration and what it paid for", async (t) => {
+    const ws = new Workspace();
+    t.after(() => ws.remove());
+    const lines = (label: string): Line[] => ["one", "two", "three"].map((id) => [id, `${label} ${id}`]);
+    const first = await narrate(ws, lines("first"));
+    assert.equal(first.code, 0, first.output);
+    const before = ws.timing("demo");
+    const files: string[] = before.steps.map((s: any) => ws.path(s.audioFile));
+    const contents = files.map((f) => fs.readFileSync(f));
+
+    const failedRun = await narrate(ws, lines("second"), "alloy", { FAKE_TTS_FAIL_ON: "3" });
+    assert.notEqual(failedRun.code, 0);
+    assert.match(failedRun.output, /429/);
+    assert.deepEqual(ws.timing("demo"), before);
+    files.forEach((f, i) => assert.ok(contents[i].equals(fs.readFileSync(f)), `${f} changed`));
+
+    const retry = await narrate(ws, lines("second"));
+    assert.equal(retry.code, 0, retry.output);
+    assert.deepEqual(retry.requests, ["second three"]);
+  });
+
+  test("an unplayable clip is reported and not kept for reuse", async (t) => {
+    const ws = new Workspace();
+    t.after(() => ws.remove());
+    const bad = await narrate(ws, [["s1", "Alpha"]], "alloy", { FAKE_TTS_EMPTY: "1" });
+    assert.notEqual(bad.code, 0);
+    assert.ok(!fs.existsSync(ws.path("output/demo/timing.json")));
+    const retry = await narrate(ws, [["s1", "Alpha"]]);
+    assert.equal(retry.code, 0, retry.output);
+    assert.deepEqual(retry.requests, ["Alpha"]);
+  });
+});
+
+describe("safeguards", () => {
   test("capture refuses a step list edited after its narration was made", async (t) => {
     const ws = new Workspace();
     t.after(() => ws.remove());
     ws.write("config/staging.json", { baseUrl: "http://127.0.0.1", viewport: VIEWPORT });
     ws.write("output/demo/timing.json", { steps: [] });
-    ws.write("steps/demo.json", threeSteps("edited"));
+    ws.write("steps/demo.json", { steps: [] });
     fs.utimesSync(ws.path("output/demo/timing.json"), 1000, 1000);
     const { code, output } = await ws.run("capture", ["steps/demo.json"]);
     assert.notEqual(code, 0);
