@@ -29,9 +29,8 @@ export async function startServer(delayMs: number) {
 }
 
 /**
- * A throwaway copy of the pipeline. Every stage writes to fixed paths
- * (output/, audio/, public/), so running in the repo itself would overwrite
- * whatever demo is in progress there.
+ * A throwaway copy of the pipeline, so tests never touch the repo's own
+ * output/, config/ or steps/.
  */
 export class Workspace {
   readonly dir = fs.mkdtempSync(path.join(os.tmpdir(), "demo-narrator-test-"));
@@ -56,8 +55,8 @@ export class Workspace {
     );
   }
 
-  timing(): any {
-    return JSON.parse(fs.readFileSync(this.path("output/timing.json"), "utf-8"));
+  timing(demo: string): any {
+    return JSON.parse(fs.readFileSync(this.path("output", demo, "timing.json"), "utf-8"));
   }
 
   /** Runs an npm script here. Resolves (never rejects) with code and output. */
@@ -86,6 +85,12 @@ export class Workspace {
   remove() {
     fs.rmSync(this.dir, { recursive: true, force: true });
   }
+}
+
+/** Writes a small solid-colour image. */
+export function writeImage(file: string, color: string) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `color=${color}:s=64x36`, "-frames:v", "1", file]);
 }
 
 function ffmpeg(args: string[]): Buffer {

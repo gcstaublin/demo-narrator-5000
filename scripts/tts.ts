@@ -1,8 +1,8 @@
 /**
  * Generates narration audio per step, measures each clip's duration, and
- * produces:
+ * produces, in output/<step file name>/:
  *   - audio/<step-id>.mp3     (individual narration clips)
- *   - output/timing.json      (per-step planned times, consumed by
+ *   - timing.json             (per-step planned times, consumed by
  *                              capture.ts for pacing; capture.ts adds the
  *                              observed times remotion places clips by)
  *
@@ -17,6 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import "dotenv/config";
+import { demoPaths } from "./demo-paths";
 
 const STEP_FILE = process.argv[2];
 if (!STEP_FILE) {
@@ -153,8 +154,8 @@ async function main() {
 
   console.log(`Voice: ${voice}${meta.voice ? "" : " (default — set meta.voice in the step list to override)"}`);
 
-  fs.mkdirSync("audio", { recursive: true });
-  fs.mkdirSync("output", { recursive: true });
+  const out = demoPaths(STEP_FILE);
+  fs.mkdirSync(out.audio, { recursive: true });
 
   const timing: Array<{
     id: string;
@@ -167,7 +168,7 @@ async function main() {
   // Clips are generated here and moved into audio/ only once all of them
   // succeed. Otherwise a run that fails part-way (e.g. a quota error) would
   // leave new clips beside the old timing.json, and a render would mix them.
-  const pendingDir = path.join("audio", ".pending");
+  const pendingDir = path.join(out.audio, ".pending");
   fs.rmSync(pendingDir, { recursive: true, force: true });
   fs.mkdirSync(pendingDir);
 
@@ -182,7 +183,7 @@ async function main() {
       continue;
     }
 
-    const clipPath = path.join("audio", `${step.id}.mp3`);
+    const clipPath = path.join(out.audio, `${step.id}.mp3`);
     console.log(`Synthesizing ${step.id}: "${step.narration}"`);
     const pendingPath = path.join(pendingDir, path.basename(clipPath));
     await synthesize(step.narration, pendingPath, voice);
@@ -201,7 +202,7 @@ async function main() {
   }
 
   for (const file of fs.readdirSync(pendingDir)) {
-    fs.renameSync(path.join(pendingDir, file), path.join("audio", file));
+    fs.renameSync(path.join(pendingDir, file), path.join(out.audio, file));
   }
   fs.rmSync(pendingDir, { recursive: true, force: true });
 
@@ -221,7 +222,7 @@ async function main() {
   // scripts look for "what this demo actually asked for" — same reasoning as
   // the per-step timing budget above.
   fs.writeFileSync(
-    "output/timing.json",
+    out.timing,
     JSON.stringify(
       {
         totalDurationSec: cursor,
@@ -249,7 +250,7 @@ async function main() {
   );
 
   console.log(`\nDone. Total narration length: ${cursor.toFixed(1)}s`);
-  console.log("Wrote audio/*.mp3 and output/timing.json");
+  console.log(`Wrote ${out.audio}/*.mp3 and ${out.timing}`);
 }
 
 main().catch((err) => {

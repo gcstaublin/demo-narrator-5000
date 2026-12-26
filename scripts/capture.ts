@@ -8,6 +8,7 @@
 import { chromium, type Page } from "playwright";
 import fs from "node:fs";
 import path from "node:path";
+import { demoPaths } from "./demo-paths";
 
 const args = process.argv.slice(2);
 const stepFile = args[0];
@@ -108,21 +109,19 @@ async function main() {
   const steps: Step[] = data.steps;
 
   let timing: any = null;
-  const timingPath = "output/timing.json";
+  const out = demoPaths(stepFile);
+  const timingPath = out.timing;
   if (fs.existsSync(timingPath)) {
     // If the step list was edited (narration text, timing-affecting fields)
-    // after the last `npm run tts` run, output/timing.json reflects the
+    // after the last `npm run tts` run, timing.json reflects the
     // pre-edit script — capturing against it would pace this recording to
     // narration lengths that no longer match. Refuse rather than silently
-    // producing a desynced capture; this only compares the exact step file
-    // passed on this command line against the single global timing.json, so
-    // it doesn't catch switching between two different demos' step lists
-    // (see README's "one demo at a time" caveat) — just edits to this one.
+    // producing a desynced capture.
     const stepMtime = fs.statSync(stepFile).mtimeMs;
     const timingMtime = fs.statSync(timingPath).mtimeMs;
     if (stepMtime > timingMtime) {
       console.error(
-        `${stepFile} has been modified since output/timing.json was generated. ` +
+        `${stepFile} has been modified since ${timingPath} was generated. ` +
           `Run \`npm run tts -- ${stepFile}\` again before capturing, so narration ` +
           `audio and pacing match the current step list.`
       );
@@ -131,7 +130,7 @@ async function main() {
     timing = JSON.parse(fs.readFileSync(timingPath, "utf-8"));
   } else {
     console.warn(
-      "No output/timing.json found — run `npm run tts` first for narration-paced capture. Proceeding with default pacing."
+      `No ${timingPath} found — run \`npm run tts\` first for narration-paced capture. Proceeding with default pacing.`
     );
   }
 
@@ -154,7 +153,7 @@ async function main() {
     process.exit(1);
   }
 
-  fs.mkdirSync("output/video-tmp", { recursive: true });
+  fs.mkdirSync(out.videoTmp, { recursive: true });
 
   // Some target apps' client-side browser detection flags Playwright's
   // bundled Chromium as unsupported (shows a "This browser is not
@@ -197,7 +196,7 @@ async function main() {
   const context = await browser.newContext({
     storageState: config.storageStatePath ?? undefined,
     viewport,
-    recordVideo: { dir: "output/video-tmp", size: viewport },
+    recordVideo: { dir: out.videoTmp, size: viewport },
     userAgent,
   });
 
@@ -391,18 +390,18 @@ async function main() {
   // source file's original mtime (from whenever Playwright's recorder
   // actually finished writing it, well before this point) rather than
   // resetting it — so the mtime has to be bumped explicitly.
-  const files = fs.readdirSync("output/video-tmp");
+  const files = fs.readdirSync(out.videoTmp);
   const recorded = files.find((f) => f.endsWith(".webm"));
   if (!recorded) throw new Error("No recording produced.");
   fs.renameSync(
-    path.join("output/video-tmp", recorded),
-    "output/raw-capture.webm"
+    path.join(out.videoTmp, recorded),
+    out.rawCapture
   );
   const now = new Date();
-  fs.utimesSync("output/raw-capture.webm", now, now);
-  fs.rmSync("output/video-tmp", { recursive: true, force: true });
+  fs.utimesSync(out.rawCapture, now, now);
+  fs.rmSync(out.videoTmp, { recursive: true, force: true });
 
-  console.log("Saved output/raw-capture.webm");
+  console.log(`Saved ${out.rawCapture}`);
 }
 
 main();

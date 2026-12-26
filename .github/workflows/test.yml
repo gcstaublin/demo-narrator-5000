@@ -25,13 +25,7 @@ jobs:
       - run: npm ci
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npx playwright install --with-deps chromium
-      # The composition imports output/timing.json, which the pipeline
-      # generates, so a fresh checkout needs a placeholder to type-check.
-      - name: Type-check
-        run: |
-          mkdir -p output
-          echo '{"totalDurationSec": 0, "steps": []}' > output/timing.json
-          npx tsc --noEmit
+      - run: npx tsc --noEmit
       # Needs no secrets: narration is replaced with generated noise.
       - run: npm test
         env:

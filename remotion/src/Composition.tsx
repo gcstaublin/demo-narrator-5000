@@ -9,7 +9,10 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
-import timing from "../../output/timing.json";
+
+// One demo's timing.json plus what prepare-assets.sh staged, passed in by
+// scripts/render.sh via --props so that each demo renders from its own folder.
+export type Timing = Record<string, any>;
 
 const FPS = 30;
 
@@ -31,37 +34,37 @@ const FALLBACK_HEIGHT = 900;
 
 /**
  * This composition does NOT recreate any UI. The foreground is the actual
- * Playwright recording of the real app (output/raw-capture.webm, converted
- * to mp4 and staged in public/ before rendering — see
+ * Playwright recording of the real app (raw-capture.webm, converted to
+ * mp4 and staged in the demo's public folder before rendering — see
  * scripts/prepare-assets.sh), scaled and padded within a fixed
  * 1920x1080 canvas so it reads as a produced demo rather than a raw screen
  * recording. Remotion's job here is purely compositing: real footage +
  * background frame + voiceover + music + captions + intro/outro title cards.
  */
-export const DemoComposite: React.FC = () => {
+export const DemoComposite: React.FC<Timing> = (timing) => {
   const { durationInFrames } = useVideoConfig();
 
-  const contentWidth = (timing as any).viewport?.width ?? FALLBACK_WIDTH;
-  const contentHeight = (timing as any).viewport?.height ?? FALLBACK_HEIGHT;
-  const padding = (timing as any).padding ?? 96;
-  const cornerRadius = (timing as any).cornerRadius ?? 12;
-  const shadow = (timing as any).shadow ?? true;
-  const backgroundImageStaged = (timing as any).backgroundImageStaged ?? false;
-  const background = (timing as any).background;
+  const contentWidth = timing.viewport?.width ?? FALLBACK_WIDTH;
+  const contentHeight = timing.viewport?.height ?? FALLBACK_HEIGHT;
+  const padding = timing.padding ?? 96;
+  const cornerRadius = timing.cornerRadius ?? 12;
+  const shadow = timing.shadow ?? true;
+  const backgroundImageStaged = timing.backgroundImageStaged ?? false;
+  const background = timing.background;
   // Resolved once by tts.ts into timing.json from meta.captions (default
   // false) — see README.md's meta table and CLAUDE.md's demo Q&A checklist.
-  const showCaptions = (timing as any).captions ?? false;
+  const showCaptions = timing.captions ?? false;
 
   // Each card is independently opt-in — see tts.ts's resolution of
   // meta.introTitle/outroTitle into these fields. introFrames/outroFrames
   // are 0 (and the card doesn't render) when its title wasn't set.
-  const introTitle = (timing as any).introTitle as string | undefined;
-  const introSubtitle = (timing as any).introSubtitle as string | undefined;
-  const introFrames = Math.round(((timing as any).introDurationSec ?? 0) * FPS);
-  const outroTitle = (timing as any).outroTitle as string | undefined;
-  const outroSubtitle = (timing as any).outroSubtitle as string | undefined;
-  const outroFrames = Math.round(((timing as any).outroDurationSec ?? 0) * FPS);
-  const logoStaged = (timing as any).logoStaged ?? false;
+  const introTitle = timing.introTitle as string | undefined;
+  const introSubtitle = timing.introSubtitle as string | undefined;
+  const introFrames = Math.round((timing.introDurationSec ?? 0) * FPS);
+  const outroTitle = timing.outroTitle as string | undefined;
+  const outroSubtitle = timing.outroSubtitle as string | undefined;
+  const outroFrames = Math.round((timing.outroDurationSec ?? 0) * FPS);
+  const logoStaged = timing.logoStaged ?? false;
   const mainContentFrames = Math.max(
     0,
     durationInFrames - introFrames - outroFrames
@@ -70,7 +73,7 @@ export const DemoComposite: React.FC = () => {
   // capture.ts records when each step really started (actualStartSec) and
   // when its target was acted on (cursorSec). The planned startSec is only a
   // fallback, for timing.json files captured before those fields existed.
-  const narratedSteps = ((timing as any).steps ?? [])
+  const narratedSteps = (timing.steps ?? [])
     .filter((s: any) => s.narration)
     .map((s: any) => ({ ...s, from: Math.round((s.actualStartSec ?? s.startSec) * FPS) }));
 
@@ -79,7 +82,7 @@ export const DemoComposite: React.FC = () => {
   // its timing entry — see the matching capture note there. Steps with no
   // recorded target (goto, wait, scroll) are skipped; the cursor simply
   // holds its last position across them.
-  const cursorTargets: CursorTarget[] = ((timing as any).steps ?? [])
+  const cursorTargets: CursorTarget[] = (timing.steps ?? [])
     .filter((s: any) => typeof s.cursorX === "number" && typeof s.cursorY === "number")
     .map((s: any) => ({
       startSec: s.cursorSec ?? s.actualStartSec ?? s.startSec,

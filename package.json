@@ -14,8 +14,7 @@
     "preview": "tsx scripts/preview-script.ts",
     "tts": "tsx scripts/tts.ts",
     "capture": "tsx scripts/capture.ts",
-    "prepare-assets": "bash scripts/prepare-assets.sh",
-    "render": "npm run prepare-assets && remotion render remotion/src/index.ts DemoVideo output/final.mp4"
+    "render": "bash scripts/render.sh"
   },
   "dependencies": {
     "dotenv": "^16.4.5",
