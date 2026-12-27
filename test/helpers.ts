@@ -80,6 +80,18 @@ export class Workspace {
 
   /** Runs an npm script here. Resolves (never rejects) with code and output. */
   run(script: string, args: string[] = [], env: Record<string, string> = {}) {
+    if (script === "tts") {
+      env = { NODE_OPTIONS: `--import ${pathToFileURL(path.join(TEST_DIR, "stub-openai.mjs"))}`, ...env };
+    }
+    return this.spawn("npm", ["run", script, "--", ...args], env);
+  }
+
+  /** Runs Remotion directly, for footage that prepare-assets.sh would re-encode. */
+  runRemotion(args: string[]) {
+    return this.spawn(this.path("node_modules/.bin/remotion"), args);
+  }
+
+  private spawn(command: string, args: string[], env: Record<string, string> = {}) {
     return new Promise<{ code: number | null; output: string }>((resolve, reject) => {
       const childEnv: NodeJS.ProcessEnv = {
         ...process.env,
@@ -89,10 +101,7 @@ export class Workspace {
       };
       // Set by node's test runner; meaningless to the pipeline's processes.
       delete childEnv.NODE_TEST_CONTEXT;
-      if (script === "tts") {
-        childEnv.NODE_OPTIONS = `--import ${pathToFileURL(path.join(TEST_DIR, "stub-openai.mjs"))}`;
-      }
-      const child = spawn("npm", ["run", script, "--", ...args], { cwd: this.dir, env: childEnv });
+      const child = spawn(command, args, { cwd: this.dir, env: childEnv });
       let output = "";
       child.stdout.on("data", (d) => (output += d));
       child.stderr.on("data", (d) => (output += d));
@@ -119,6 +128,16 @@ export function writeNoise(file: string, ...parts: [number, number][]) {
     "-f", "lavfi", "-i", `anoisesrc=d=${seconds}:c=pink:a=${amplitude}:r=24000:seed=7`,
   ]);
   execFileSync("ffmpeg", ["-v", "error", ...noise, "-filter_complex", `concat=n=${parts.length}:v=0:a=1`, file]);
+}
+
+/** Writes footage whose frames each show their own number, in binary: 10 bars, lowest bit first, white for 1. */
+export function writeNumberedFootage(file: string, size: { width: number; height: number }, fps: number, seconds: number) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  execFileSync("ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-i", `color=black:s=${size.width}x${size.height}:r=${fps}:d=${seconds}`,
+    "-vf", `geq=lum='if(mod(floor(N/pow(2,floor(X/${size.width / 10}))),2),235,16)':cb=128:cr=128`,
+    "-c:v", "libx264", "-g", "1", "-pix_fmt", "yuv420p", file,
+  ]);
 }
 
 function ffmpeg(args: string[]): Buffer {
