@@ -81,7 +81,7 @@ export class Workspace {
   /** Runs an npm script here. Resolves (never rejects) with code and output. */
   run(script: string, args: string[] = [], env: Record<string, string> = {}) {
     if (script === "tts") {
-      env = { NODE_OPTIONS: `--import ${pathToFileURL(path.join(TEST_DIR, "stub-openai.mjs"))}`, ...env };
+      env = { ...env, NODE_OPTIONS: `--import ${pathToFileURL(path.join(TEST_DIR, "stub-openai.mjs"))}` };
     }
     return this.spawn("npm", ["run", script, "--", ...args], env);
   }

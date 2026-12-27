@@ -22,7 +22,8 @@ they require.
     captions), never to regenerate UI. An earlier attempt used Remotion alone
     and it ended up recreating the UI in React instead of showing the real
     thing — that's the specific failure mode this architecture avoids.
-  - **OpenAI TTS** (`gpt-4o-mini-tts`) — narration audio. Note: **API billing
+  - **OpenAI** (`gpt-realtime-2.1-mini`) — narration audio. It replaced
+    `gpt-4o-mini-tts`, which OpenAI shuts down on January 6, 2027. Note: **API billing
     is separate from any ChatGPT subscription** — you must add a payment
     method under API billing specifically at platform.openai.com, or calls
     fail even with an active ChatGPT plan.
