@@ -10,6 +10,7 @@
  */
 import fs from "node:fs";
 import { musicGapDb } from "./music";
+import { DEFAULT_VOICE, voiceProblem } from "./speech";
 import { typingDurationMs } from "./typing";
 
 const STEP_FILE = process.argv[2];
@@ -40,7 +41,7 @@ const meta = data.meta ?? {};
 
 console.log(`\n${meta.title ?? STEP_FILE}`);
 console.log(
-  `voice: ${meta.voice ?? "alloy (default)"}  |  captions: ${
+  `voice: ${meta.voice ?? `${DEFAULT_VOICE} (default)`}  |  captions: ${
     meta.captions ?? false
   }  |  music: ${
     meta.musicPath === null
@@ -48,6 +49,8 @@ console.log(
       : `${meta.musicPath ?? "auto-detect from assets/"}, ${musicGapDb(meta.musicVolume)} dB below the narration`
   }`
 );
+const problem = voiceProblem(meta.voice ?? DEFAULT_VOICE);
+if (problem) console.log(`Warning: ${problem}`);
 // Same resolution rule as tts.ts: no fallback to meta.title (that field
 // already means something else — a descriptive label) — a card only shows
 // if its own *Title is explicitly set.
