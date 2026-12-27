@@ -3,6 +3,8 @@
  * script says, measures its duration, and produces, in output/<step file name>/:
  *   - audio/<hash>.mp3        (one narration clip per distinct line, reused
  *                              by later runs until its text or voice changes)
+ *   - audio/<hash>.heard.txt  (only beside a clip that didn't match the
+ *                              script: what was heard in it)
  *   - timing.json             (per-step planned times, consumed by
  *                              capture.ts for pacing; capture.ts adds the
  *                              observed times remotion places clips by)
@@ -117,10 +119,10 @@ type Meta = {
 
 /**
  * Makes one clip, reading the line again if it wasn't read as written. If no
- * take is right, keeps the closest and returns what was heard in it: the
- * mistake may be in the listening, as with an unusual name.
+ * take is right, keeps the closest and notes what was heard in it: the mistake
+ * may be in the listening, as with an unusual name.
  */
-async function synthesize(text: string, outPath: string, voice: string): Promise<string | undefined> {
+async function synthesize(text: string, outPath: string, voice: string) {
   // A clip's presence means "done, don't pay for it again", so it only gets
   // its real name once it's complete, playable and checked.
   const takePath = `${outPath}.take.mp3`;
@@ -147,9 +149,14 @@ async function synthesize(text: string, outPath: string, voice: string): Promise
   }
 
   fs.rmSync(takePath, { force: true });
+  // Before the clip gets its real name, so it's never reused without its note.
+  if (closest.wrong > 0) fs.writeFileSync(heardPath(outPath), closest.heard);
+  else fs.rmSync(heardPath(outPath), { force: true });
   fs.renameSync(closestPath, outPath);
-  return closest.wrong > 0 ? closest.heard : undefined;
 }
+
+/** The note kept beside a clip that didn't match the script. */
+const heardPath = (clipPath: string) => clipPath.replace(/\.mp3$/, ".heard.txt");
 
 // Named after everything that determines how a clip sounds. Editing a line or
 // changing voice therefore gives a new file and never replaces one that an
@@ -203,7 +210,7 @@ async function main() {
   let cursor = 0;
   let generated = 0;
   let reused = 0;
-  const doubtful: string[] = [];
+  const doubtful = new Map<string, string>(); // by clip, as steps can share one
 
   for (const step of steps) {
     const gapSec = (step.postDelayMs ?? DEFAULT_GAP_MS) / 1000;
@@ -221,11 +228,12 @@ async function main() {
     } else {
       console.log(`Synthesizing ${step.id}: "${step.narration}"`);
       discardTimingThatUses(clipPath, out.timing);
-      const heard = await synthesize(step.narration, clipPath, voice);
-      if (heard !== undefined) {
-        doubtful.push(`  ${step.id}: ${clipPath}\n    script: "${step.narration}"\n    heard:  "${heard}"`);
-      }
+      await synthesize(step.narration, clipPath, voice);
       generated++;
+    }
+    if (fs.existsSync(heardPath(clipPath)) && !doubtful.has(clipPath)) {
+      const heard = fs.readFileSync(heardPath(clipPath), "utf-8");
+      doubtful.set(clipPath, `  ${step.id}: ${clipPath}\n    script: "${step.narration}"\n    heard:  "${heard}"`);
     }
 
     const duration = getDurationSeconds(clipPath);
@@ -287,11 +295,12 @@ async function main() {
   console.log(`\nDone. Total narration length: ${cursor.toFixed(1)}s`);
   console.log(`Narration clips: ${generated} generated, ${reused} reused`);
   console.log(`Wrote ${out.timing}`);
-  if (doubtful.length > 0) {
+  if (doubtful.size > 0) {
     console.warn(
       `\nListen to these before recording. No take matched the script, so the closest was kept:\n` +
-        `${doubtful.join("\n")}\n` +
-        `If a clip sounds right, leave it. If not, delete it and run this again, or reword the line.`
+        `${[...doubtful.values()].join("\n")}\n` +
+        `If a clip sounds right, delete the .heard.txt file beside it to stop this reminder.\n` +
+        `If not, delete the clip and run this again, or reword the line.`
     );
   }
 }

@@ -136,7 +136,9 @@ read again, up to three times.
 
 If no take matches, the closest is kept and `npm run tts` lists it at the end
 with what was heard. Listen to it: unusual names are often read correctly but
-written down differently.
+written down differently. The reminder repeats on every run. If the clip sounds
+right, delete the `.heard.txt` file beside it to stop it; if not, delete the
+clip and run `npm run tts` again, or reword the line.
 
 ## Rehearsing
 

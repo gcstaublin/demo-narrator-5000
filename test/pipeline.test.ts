@@ -657,7 +657,45 @@ describe("narration wording", () => {
     assert.equal(takes, 3);
     assert.equal(takeKept(ws), 2);
     assert.match(output, /Listen to these[\s\S]*s1: [\s\S]*heard: +"Click the bed button"/);
-    assert.equal(fs.readdirSync(ws.path("output/demo/audio")).length, 1, "a rejected take was left behind");
+    const clip = path.basename(ws.clip("demo", "s1"));
+    assert.deepEqual(
+      fs.readdirSync(ws.path("output/demo/audio")).sort(),
+      [clip.replace(".mp3", ".heard.txt"), clip],
+      "a rejected take was left behind"
+    );
+  });
+
+  test("the reminder about a doubtful clip repeats until it's dealt with", async (t) => {
+    const ws = new Workspace();
+    t.after(() => ws.remove());
+    const line = { action: "wait", narration: "Click the red button" };
+    // The repeated line shares a clip, so it should be listed only once.
+    const steps = [{ id: "s1", ...line }, { id: "again", ...line }, { id: "s2", action: "wait", narration: "Then save" }];
+    ws.write("steps/demo.json", { meta: { voice: "marin" }, steps });
+    const run = (env = {}) => ws.run("tts", ["steps/demo.json"], env);
+    const reminders = (output: string) => output.match(/heard: +"Click the bed button"/g)?.length ?? 0;
+    const misheard = JSON.stringify(Array(3).fill("Click the bed button"));
+
+    const failedRun = await run({ FAKE_TTS_HEARD: misheard, FAKE_TTS_FAIL_ON: "4" });
+    assert.notEqual(failedRun.code, 0);
+    for (const why of ["the retry", "a run that reuses everything"]) {
+      const { code, output } = await run();
+      assert.equal(code, 0, output);
+      assert.equal(reminders(output), 1, why);
+    }
+
+    const clip = ws.clip("demo", "s1");
+    const note = clip.replace(".mp3", ".heard.txt");
+    fs.rmSync(clip);
+    const fresh = await run();
+    assert.equal(fresh.code, 0, fresh.output);
+    assert.equal(reminders(fresh.output), 0, "a new take that's right");
+    assert.ok(!fs.existsSync(note), "the old take's note was kept");
+
+    fs.rmSync(clip);
+    assert.equal(reminders((await run({ FAKE_TTS_HEARD: misheard })).output), 1, "misread again");
+    fs.rmSync(note);
+    assert.equal(reminders((await run()).output), 0, "note deleted after listening");
   });
 
   test("a voice that isn't available is refused before anything is paid for", async (t) => {
