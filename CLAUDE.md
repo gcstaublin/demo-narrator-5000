@@ -23,18 +23,20 @@ with, and it often settles the rest.
    genuinely isn't enough there.
 2. **Viewport.** Offer a few concrete presets (e.g. Desktop 1440x900,
    Laptop 1280x800, Mobile 390x844) rather than just picking one.
-3. **TTS voice.** `scripts/tts.ts` hardcodes `alloy` as a fallback, but
+3. **TTS voice.** `scripts/speech.ts` hardcodes `alloy` as a fallback, but
    every demo can override it via `meta.voice`. Offer quick-pick options
-   rather than silently using the fallback. As of mid-2026, OpenAI's docs
-   for `gpt-4o-mini-tts` (the model this repo uses) say "for best quality,
-   we recommend `marin` or `cedar`" — both are real, current voices added
-   after most models' training cutoffs, so don't assume they're invalid
-   just because they're unfamiliar. Good default quick-picks: **marin,
-   cedar, alloy, nova** (nova as a distinct warm/conversational option
-   alongside OpenAI's own top picks and the tool's neutral default). Full
-   current voice set for this model: alloy, ash, ballad, coral, echo,
-   fable, nova, onyx, sage, shimmer, verse, marin, cedar. Re-check
-   OpenAI's TTS docs if this list looks stale.
+   rather than silently using the fallback. As of December 2026, OpenAI's
+   docs say "For best quality, we recommend using `marin` or `cedar`". Good
+   default quick-picks: **marin, cedar, alloy, coral** (coral as a distinct
+   upbeat option alongside OpenAI's own top picks and the tool's neutral
+   default). Full voice set for the model this repo uses
+   (`gpt-realtime-2.1-mini`): alloy, ash, ballad, cedar, coral, echo, marin,
+   sage, shimmer, verse. `fable`, `nova` and `onyx` only worked with OpenAI's
+   older text-to-speech models and are refused; if an existing step list uses
+   one, ask which voice to use instead. Re-check OpenAI's docs if this list
+   looks stale, and update `VOICES` in `scripts/speech.ts` with it.
+   After `npm run tts`, pass on any clip it says to listen to: no take of that
+   line matched the script (see README's "Wording check").
 4. **Backing music.** None, an existing track in `assets/`, or a new file
    the user provides. Never assume silence or auto-detect without asking.
    If they want music, also ask how loud it should be next to the voice

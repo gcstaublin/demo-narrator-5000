@@ -22,8 +22,9 @@ look and sound, visits the site, and writes a **step list**: each action to take
 rehearses the steps to make sure they work, then shows you the script. Once you
 approve it:
 
-1. **Narration comes first.** Each step's narration text is sent to OpenAI's
-   TTS API, which generates a spoken audio clip for it. Every clip is timed
+1. **Narration comes first.** Each step's narration text is sent to OpenAI,
+   which generates a spoken audio clip for it. Every clip is checked against
+   the script (see [Wording check](#wording-check)) and timed
    — a five-second sentence gets a five-second budget — and those timings
    become the schedule the rest of the pipeline follows.
 2. **Playwright drives the real app.** A headless Chromium browser opens
@@ -43,7 +44,7 @@ anyone manually recording a screen or hand-timing a voiceover to it.
 
 - [ ] [Claude Code](https://claude.com/claude-code), to make demos from a
       description. Not needed if you write step lists by hand.
-- [ ] Node.js 20+
+- [ ] Node.js 22+
 - [ ] `npm install` in this directory (installs Playwright, Remotion, ffmpeg wrapper, etc.)
 - [ ] `npx playwright install chromium`
 - [ ] `ffmpeg` installed and on PATH (`brew install ffmpeg` / `apt install ffmpeg`)
@@ -115,13 +116,27 @@ different folders would share an output folder.
 lines that are new or edited, so the rest cost nothing and keep sounding the
 same. Changing `meta.voice` regenerates every line; switching back reuses the
 earlier clips. Moving or renaming steps doesn't regenerate anything. If a run
-fails part-way, the clips it finished are kept for the next try.
+fails part-way, the clips it finished are kept for the next try. Clips made
+before the switch to `gpt-realtime-2.1-mini` aren't reused, so that one demo
+never mixes two models' voices.
 
 To get a fresh take of a line without changing its text, delete its clip and
 run `npm run tts` again. The run prints each reused clip's file name; delete
 the whole `output/<demo>/audio/` folder to redo them all. If that run fails,
 the demo can't be rendered again until `npm run tts` succeeds. After any
 `npm run tts`, run `npm run capture` again before rendering.
+
+### Wording check
+
+The voice comes from a conversational model (`gpt-realtime-2.1-mini`), which
+OpenAI warns may not say a line word for word. So a second model, which isn't
+shown the script, writes down what it hears in each new clip. If that differs
+from the script by more than punctuation or spelling out a number, the line is
+read again, up to three times.
+
+If no take matches, the closest is kept and `npm run tts` lists it at the end
+with what was heard. Listen to it: unusual names are often read correctly but
+written down differently.
 
 ## Rehearsing
 
@@ -200,7 +215,7 @@ sync with each other.
 | field        | fallback when omitted                              |
 |--------------|-----------------------------------------------------|
 | `env`        | the `--env` CLI flag, or `"staging"` if neither is set — see note below |
-| `voice`      | `alloy` — any OpenAI TTS voice name |
+| `voice`      | `alloy` — or `marin` or `cedar` (OpenAI's picks for quality), `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse` |
 | `viewport`   | the env's `config/<env>.json` viewport | 
 | `musicPath`  | auto-detects a single `.mp3`/`.wav`/`.m4a` in `assets/`, or silence if none |
 | `musicVolume` | `"standard"` — how far below the narration the music plays: `"quieter"`, `"standard"`, `"louder"`, or a number of decibels (see below) |
@@ -322,6 +337,8 @@ the run as `failed-test-video`.
 - `scripts/steps.ts`, `scripts/session.ts` — what each step does, and the browser it runs in. Shared by the rehearsal and the recording.
 - `scripts/preview-script.ts` — free, instant narration script preview (no API/browser calls) for reviewing a step list before running the real pipeline.
 - `scripts/tts.ts` — narration generation + timing measurement.
+- `scripts/speech.ts` — the OpenAI requests: reading a line aloud and transcribing it. The models and available voices are set here.
+- `scripts/wording.ts` — compares what was heard with the script.
 - `scripts/capture.ts` — Playwright runner, paced to narration timing.
 - `scripts/music.ts` — how loud the music plays, given the track and narration; `scripts/music-volume.ts` runs it for `npm run render`.
 - `scripts/typing.ts` — how fast `fill` steps type.

@@ -10,6 +10,7 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { scheduleCaption, splitCaption } from "../remotion/src/captions";
 import { musicGapDb, musicVolume } from "../scripts/music";
+import { wordsWrong } from "../scripts/wording";
 import { AUDIO_RATE, type Rgb, Workspace, colorOverTime, findClip, readAudio, startServer, writeImage, writeNoise } from "./helpers";
 
 const VIEWPORT = { width: 800, height: 600 };
@@ -544,7 +545,7 @@ describe("narration reuse", () => {
     // is also a repeat of another.
     const inserted: Line[] = [["s1", "Alpha"], ["s2", "Alpha"], ["s3", "Bravo!"], ["s4", "Charlie"]];
     await expectRequests(inserted, "alloy", [], "steps renumbered");
-    await expectRequests(lines, "nova", ["Alpha", "Bravo", "Charlie"], "voice changed");
+    await expectRequests(lines, "marin", ["Alpha", "Bravo", "Charlie"], "voice changed");
   });
 
   test("a run that fails part-way keeps the previous narration and what it paid for", async (t) => {
@@ -559,7 +560,7 @@ describe("narration reuse", () => {
 
     const failedRun = await narrate(ws, lines("second"), "alloy", { FAKE_TTS_FAIL_ON: "3" });
     assert.notEqual(failedRun.code, 0);
-    assert.match(failedRun.output, /429/);
+    assert.match(failedRun.output, /stand-in quota error/);
     assert.deepEqual(ws.timing("demo"), before);
     files.forEach((f, i) => assert.ok(contents[i].equals(fs.readFileSync(f)), `${f} changed`));
 
@@ -598,6 +599,76 @@ describe("narration reuse", () => {
     const retry = await narrate(ws, [["s1", "Alpha"]]);
     assert.equal(retry.code, 0, retry.output);
     assert.deepEqual(retry.requests, ["Alpha"]);
+  });
+});
+
+describe("narration wording", () => {
+  test("only differences you could hear count", () => {
+    const same = [
+      ["Click New Project — top right.", 'click "new project", top right'],
+      ["It's the Tool Shop's café.", "Its the Toolshop\u2019s cafe"],
+      ["From one to twenty-one, then thirty.", "From 1 to 21, then 30."],
+      ["Save 50% & go.", "Save 50 percent and go"],
+    ];
+    for (const [script, heard] of same) assert.equal(wordsWrong(script, heard), 0, script);
+    const different: [string, string, number][] = [
+      ["Click the red button.", "Click the button.", 1],
+      ["Click the button.", "Sure! Click the button.", 1],
+      ["Add two hammers.", "Add three hammers.", 1],
+      ["Sign in now.", "Now sign in.", 2],
+      ["Sign in.", "", 2],
+      ["Twenty zero", "Twenty", 1],
+    ];
+    for (const [script, heard, wrong] of different) assert.equal(wordsWrong(script, heard), wrong, script);
+  });
+
+  const narrate = async (ws: Workspace, voice: string, heard: string[]) => {
+    ws.write("steps/demo.json", {
+      meta: { voice },
+      steps: [{ id: "s1", action: "wait", narration: "Click the red button" }],
+    });
+    ws.write("requests.log", "");
+    const result = await ws.run("tts", ["steps/demo.json"], {
+      FAKE_TTS_LOG: ws.path("requests.log"),
+      FAKE_TTS_HEARD: JSON.stringify(heard),
+    });
+    const takes = fs.readFileSync(ws.path("requests.log"), "utf-8").split("\n").filter(Boolean).length;
+    return { ...result, takes };
+  };
+  /** Each stand-in take is longer than the last, so its length identifies it. */
+  const takeKept = (ws: Workspace) => Math.round((ws.timing("demo").steps[0].durationSec - 1.2) / 0.5) + 1;
+
+  test("a misread line is read again until it's right", async (t) => {
+    const ws = new Workspace();
+    t.after(() => ws.remove());
+    const { code, output, takes } = await narrate(ws, "marin", ["Click the button"]);
+    assert.equal(code, 0, output);
+    assert.equal(takes, 2);
+    assert.equal(takeKept(ws), 2);
+    assert.doesNotMatch(output, /Listen to these/);
+    assert.equal(fs.readdirSync(ws.path("output/demo/audio")).length, 1, "a rejected take was left behind");
+  });
+
+  test("if no take is right, the closest is kept and pointed out", async (t) => {
+    const ws = new Workspace();
+    t.after(() => ws.remove());
+    const { code, output, takes } = await narrate(ws, "marin", ["Something else", "Click the bed button", "Hello"]);
+    assert.equal(code, 0, output);
+    assert.equal(takes, 3);
+    assert.equal(takeKept(ws), 2);
+    assert.match(output, /Listen to these[\s\S]*s1: [\s\S]*heard: +"Click the bed button"/);
+    assert.equal(fs.readdirSync(ws.path("output/demo/audio")).length, 1, "a rejected take was left behind");
+  });
+
+  test("a voice that isn't available is refused before anything is paid for", async (t) => {
+    const ws = new Workspace();
+    t.after(() => ws.remove());
+    const { code, output, takes } = await narrate(ws, "nova", []);
+    assert.notEqual(code, 0);
+    assert.match(output, /"nova" isn't available.*marin/);
+    assert.equal(takes, 0);
+    const preview = await ws.run("preview", ["steps/demo.json"]);
+    assert.match(preview.output, /"nova" isn't available/);
   });
 });
 
