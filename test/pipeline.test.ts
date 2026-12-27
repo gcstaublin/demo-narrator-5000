@@ -11,7 +11,7 @@ import { after, before, describe, test } from "node:test";
 import { scheduleCaption, splitCaption } from "../remotion/src/captions";
 import { musicGapDb, musicVolume } from "../scripts/music";
 import { wordsWrong } from "../scripts/wording";
-import { AUDIO_RATE, type Rgb, Workspace, colorOverTime, findClip, readAudio, startServer, writeImage, writeNoise } from "./helpers";
+import { AUDIO_RATE, type Rgb, Workspace, colorOverTime, findClip, readAudio, startServer, writeImage, writeNoise, writeNumberedFootage } from "./helpers";
 
 const VIEWPORT = { width: 800, height: 600 };
 const FPS = 30;
@@ -599,6 +599,43 @@ describe("narration reuse", () => {
     const retry = await narrate(ws, [["s1", "Alpha"]]);
     assert.equal(retry.code, 0, retry.output);
     assert.deepEqual(retry.requests, ["Alpha"]);
+  });
+});
+
+describe("footage frames", () => {
+  test("every frame of the video shows the footage from that moment", async (t) => {
+    const ws = new Workspace();
+    t.after(() => ws.remove());
+    const publicDir = "output/demo/public";
+    // Each footage frame carries its own number as 10 black or white bars.
+    // Playwright's frame rate and a keyframe on every frame are what bring out
+    // stale frames most often.
+    const footageFps = 25;
+    writeNumberedFootage(ws.path(publicDir, "raw-capture.mp4"), VIEWPORT, footageFps, 10);
+    writeNoise(ws.path(publicDir, "music-track.mp3"), [0.1, 1]);
+    // One second shorter than the video, which adds a second at the end.
+    ws.write("output/demo/render-props.json", { viewport: VIEWPORT, padding: PADDING, actualDurationSec: 10 });
+    const { code, output } = await ws.runRemotion([
+      "render", "remotion/src/index.ts", "DemoVideo", "output/demo/final.mp4",
+      "--props=output/demo/render-props.json", `--public-dir=${publicDir}`, `--scale=${RENDER_SCALE}`,
+    ]);
+    assert.equal(code, 0, output.slice(-3000));
+
+    const barWidth = VIEWPORT.width / 10;
+    const bars = Array.from({ length: 10 }, (_, bit) => {
+      const { x, y } = toVideo(barWidth * (bit + 0.5), VIEWPORT.height / 4);
+      return colorOverTime(ws.path("output/demo/final.mp4"), x, y, 10, FPS);
+    });
+    const shown = bars[0].map((_, frame) =>
+      bars.reduce((number, bar, bit) => number + (bar[frame][0] > 128 ? 2 ** bit : 0), 0)
+    );
+    assert.equal(shown.length, 11 * FPS);
+    // Past its end, the footage holds its last frame.
+    const stale = shown.flatMap((number, frame) => {
+      const expected = Math.min((frame * footageFps) / FPS, 10 * footageFps - 1);
+      return Math.abs(number - expected) > 1.01 ? [`${frame} shows ${number}`] : [];
+    });
+    assert.deepEqual(stale, [], `${stale.length} frames show the wrong moment`);
   });
 });
 

@@ -3,8 +3,8 @@ import {
   AbsoluteFill,
   Audio,
   Img,
+  OffthreadVideo,
   Sequence,
-  Video,
   interpolate,
   staticFile,
   useCurrentFrame,
@@ -149,7 +149,11 @@ export const DemoComposite: React.FC<Timing> = (timing) => {
             boxShadow: shadow ? "0 40px 80px rgba(0, 0, 0, 0.45)" : undefined,
           }}
         >
-          <Video src={staticFile("raw-capture.mp4")} style={{ width: "100%", height: "100%" }} />
+          {/* Not <Video>: that seeks a real <video> element, and Chrome can
+              report a seek as done while still painting the previous picture,
+              which put stale frames in the finished video. This one extracts
+              each frame with FFmpeg instead. */}
+          <OffthreadVideo src={staticFile("raw-capture.mp4")} style={{ width: "100%", height: "100%" }} />
         </div>
 
         {narratedSteps
