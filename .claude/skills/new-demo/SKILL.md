@@ -76,6 +76,14 @@ step again**: another order, another invitation. One yes covers one run.
 The check also stops at unmarked buttons with names like "Submit". Mark those
 `false` only if you're sure they're harmless; otherwise treat them as above.
 
+**`zoom`.** Only matters if the user wants the camera zoom (`meta.zoom`). By
+default the camera goes to whatever each step clicks or types into. Set a
+step's `zoom` to a selector when the interesting part is elsewhere, like a
+message that appears afterwards, or to `false` when the viewer needs the whole
+page. The check makes the same pauses for the camera as the recording. If it says
+one is too long for something that's only there briefly, set `cameraPause` to
+`false` on that step.
+
 **Form values.** Use made-up names, addresses, zip codes and `@example.com`
 emails, never the user's own details.
 

@@ -181,7 +181,7 @@ still runs, it just doesn't get a caption or narration-length dwell time).
 `postDelayMs` adds extra dwell time after the action, on top of whatever the
 narration clip's length already provides.
 
-Two more settings work on any step:
+Four more settings work on any step:
 
 - `expect`: a selector for something that must appear once the step has
   worked, such as an order confirmation. If it doesn't appear within 10
@@ -190,6 +190,12 @@ Two more settings work on any step:
 - `makesChanges`: `true` if the step sends, buys or deletes something. The
   [rehearsal](#rehearsing) won't do it without permission. The recording
   always does it.
+- `zoom`: what the camera does here when `meta.zoom` is on. `false` shows the
+  step on the full page. A selector zooms in on that instead of the step's own target, once
+  the step is done, such as a message that appears after a click.
+- `cameraPause`: `false` if this step can't wait for the camera, because what it
+  uses is only there briefly, like Undo in a pop-up message. The camera may then
+  not get there in time.
 
 | action   | fields                          | does |
 |----------|----------------------------------|------|
@@ -226,6 +232,7 @@ sync with each other.
 | `padding`    | `96` (px inset around the footage on the output canvas) |
 | `cornerRadius` | `12` (px, on the footage's corners) |
 | `shadow`     | `true` (drop shadow under the footage) |
+| `zoom`       | `"off"` — or `"gentle"`, or a number up to 3, to zoom in on each click and field (see below) |
 | `captions`   | `false` — burned-in on-screen captions, timed off each step's narration. Shown one line at a time in the margin below the footage; with `padding` under about 72, the line overlaps the footage's bottom edge |
 | `introTitle` / `introSubtitle` | no intro card — set `introTitle` to add one (subtitle is optional) |
 | `outroTitle` / `outroSubtitle` | no outro card — set `outroTitle` to add one (subtitle is optional) |
@@ -265,8 +272,26 @@ that the video plays, then sets the music a fixed distance below the voice, so a
 up at about the same level. `musicVolume` sets that distance: `"standard"` is
 20 decibels, `"quieter"` 26 and `"louder"` 14. A number sets it exactly, and
 higher is quieter. A track is never played louder than the original file.
-Unlike the rest of this table, it's read from the step list at render time, so
+Unlike most of this table, it's read from the step list at render time, so
 after changing it you only need `npm run render`.
+
+`zoom` moves the camera in on each step's target as it's used, then back out to
+show the result. It always pulls back to the full page before going to the next
+target, except that the fields of a form share one view, along with any button
+already in it. A new page always starts in full, and is only zoomed into once
+something happens on it. The cursor sets off first and the zoom follows it, so
+it's clear where the camera is going. With `zoom` on, `npm run capture` pauses for up to about
+two seconds where the camera needs time to get from one target to the next.
+`"gentle"` makes the page up to 1.35 times larger; a number sets that exactly.
+Big targets are enlarged less, so they stay in view. The recording isn't any
+sharper up close, so high numbers look soft. Like `musicVolume`, it's read at
+render time, so changing it only takes `npm run render`, as does setting a
+step's own `zoom` to `false`. But footage recorded with it off has no such
+pauses, so targets in quick succession are then shown on the full page instead;
+record again to zoom in on them all. Pointing a step's `zoom` at something else takes a
+new recording, because that has to be measured on the page. Recordings made
+before this setting existed can be zoomed too, but less exactly: they lack the
+size of each target, and only the more obvious page changes are noticed.
 
 `capture.ts` also writes back whichever viewport it actually used, so the
 Remotion composition is always sized to match the real recording rather than
@@ -313,7 +338,8 @@ line up with what happens on screen, and the cursor has to land on its
 target, even with a slow page load, a button that's slow to enable, and a
 field that never stops moving. It also checks that text is typed at a readable
 speed and ends up right in different kinds of field, that captions don't cover
-the footage, that music plays the set distance below the voice, that a failed
+the footage, that music plays the set distance below the voice, that the
+camera zooms in on the right thing without leaving the page, that a failed
 narration run leaves the previous one intact, that unchanged narration is
 reused, that two demos made at the same time stay separate, and that
 out-of-date narration or footage is refused. The rehearsal is checked against
@@ -343,7 +369,10 @@ the run as `failed-test-video`.
 - `scripts/wording.ts` — compares what was heard with the script.
 - `scripts/capture.ts` — Playwright runner, paced to narration timing.
 - `scripts/music.ts` — how loud the music plays, given the track and narration; `scripts/music-volume.ts` runs it for `npm run render`.
+- `scripts/sync-mark.ts` — lines the recording up with the clock, using a flash that's trimmed off again.
+- `scripts/observe.ts` — notes where and when each step acts, for the cursor and camera, and pauses for them; shared by the recording and the rehearsal.
 - `scripts/typing.ts` — how fast `fill` steps type.
+- `scripts/zoom.ts` — the camera zoom settings; `scripts/new-views.ts` finds new pages in the footage, and `remotion/src/camera.ts` plans the movement (and `remotion/src/cursor.ts` the cursor's).
 - `remotion/` — compositing project; imports the *real* captured video as background.
 - `output/` — gitignored; one folder per demo with everything generated for it.
 - `test/` — automated tests, plus the local page and stand-in narration they use (see [Tests](#tests)).

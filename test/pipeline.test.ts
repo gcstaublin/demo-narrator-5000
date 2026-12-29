@@ -8,10 +8,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
+import { type Rect, pauseForCamera, planCamera } from "../remotion/src/camera";
+import { planCursor } from "../remotion/src/cursor";
 import { scheduleCaption, splitCaption } from "../remotion/src/captions";
 import { musicGapDb, musicVolume } from "../scripts/music";
+import { findNewViews } from "../scripts/new-views";
 import { wordsWrong } from "../scripts/wording";
-import { AUDIO_RATE, type Rgb, Workspace, colorOverTime, findClip, readAudio, startServer, writeImage, writeNoise, writeNumberedFootage } from "./helpers";
+import { findFlash, flash } from "../scripts/sync-mark";
+import { stepZoomProblem, zoomForRender, zoomLevel } from "../scripts/zoom";
+import { AUDIO_RATE, type Rgb, Workspace, colorOverTime, findClip, readAudio, startServer, startSite, trimStart, writeImage, writeNoise, writeNumberedFootage, writePages } from "./helpers";
 
 const VIEWPORT = { width: 800, height: 600 };
 const FPS = 30;
@@ -160,7 +165,13 @@ describe("full pipeline", () => {
       // Twice, since rendering must not make its own footage look out of date.
       ["render", "steps/other.json", scale, "--frames=0-1"],
       ["render", "steps/other.json", scale],
+      // The same footage as "demo", with only the zoom turned on.
+      ["render", "steps/zoomed.json", scale],
     ]) {
+      if (args[0] === "steps/zoomed.json") {
+        ws.write(args[0], { ...DEMO, meta: { ...DEMO.meta, zoom: 2 } });
+        fs.cpSync(ws.path("output/demo"), ws.path("output/zoomed"), { recursive: true, preserveTimestamps: true });
+      }
       // Changed after capture, to show that this only takes a new render.
       const trial = args.includes("--frames=0-1");
       if (trial) ws.write("steps/other.json", { ...OTHER_DEMO, meta: { ...OTHER_DEMO.meta, musicVolume: "louder" } });
@@ -220,6 +231,15 @@ describe("full pipeline", () => {
     });
   });
 
+  check("recorded times match the footage to within a few frames", () => {
+    // The page's marker turns red on the first click.
+    const marker = colorOverTime(ws.path("output/demo/public/raw-capture.mp4"), VIEWPORT.width / 2, 40, 10, 25);
+    const seen = marker.findIndex((color) => near(color, [255, 0, 0])) / 25;
+    const { cursorSec } = timing.steps.find((s: any) => s.id === "start");
+    assert.ok(Math.abs(seen - cursorSec) < 0.13, `clicked at ${cursorSec}s, but seen at ${seen}s`);
+    assert.ok(Math.min(...marker[0]) > 200, `the sync flash is still in the video (${marker[0]})`);
+  });
+
   check("the cursor lands on its target", () => {
     for (const step of DEMO.steps as any[]) {
       if (!step.selector) continue;
@@ -231,9 +251,33 @@ describe("full pipeline", () => {
       );
       const colors = colorOverTime(ws.path("output/demo/raw-capture.webm"), t.cursorX, t.cursorY, 6, FPS);
       // Shortly after, since the recording trails the browser slightly.
-      const color = colors[Math.round((t.cursorSec + 0.3) * FPS)];
+      const color = colors[Math.round((timing.footageStartSec + t.cursorSec + 0.3) * FPS)];
       assert.ok(color && near(color, TARGET_COLORS[step.selector]), `${step.id}: cursor is not on ${step.selector} (sees ${color})`);
     }
+  });
+
+  check("zooming enlarges the target, with the cursor still on it", () => {
+    const props = JSON.parse(fs.readFileSync(ws.path("output/zoomed/render-props.json"), "utf-8"));
+    const camera = planCamera(props.steps, props.zoom, VIEWPORT, 1e6);
+    const video = ws.path("output/zoomed/final.mp4");
+    const step = props.steps.find((s: any) => s.id === "choose");
+    assert.deepEqual([step.cursorWidth, step.cursorHeight], [300, 80]);
+    const view = camera(step.cursorSec);
+    assert.ok(VIEWPORT.width / view.width > 1.5, "it didn't zoom in");
+    const zoomed = (x: number, y: number) =>
+      toVideo(((x - view.x) * VIEWPORT.width) / view.width, ((y - view.y) * VIEWPORT.width) / view.width);
+    const frame = Math.round((INTRO_SEC + step.cursorSec + 0.5) * FPS);
+    const see = (file: string, { x, y }: { x: number; y: number }) => colorOverTime(file, x, y, 4, FPS)[frame];
+    // Near each end of the field, and just past them.
+    for (const x of [70, 350]) assert.ok(near(see(video, zoomed(x, 400)), [255, 0, 0]), `field missing at ${x}`);
+    for (const x of [50, 370]) assert.ok(near(see(video, zoomed(x, 400)), [128, 128, 128]), `field too big at ${x}`);
+    // The pointer is white, just below and right of its tip.
+    const tip = zoomed(step.cursorX, step.cursorY);
+    const pointer = see(video, { x: tip.x + 2, y: tip.y + 3 });
+    assert.ok(Math.min(...pointer) > 120, `no pointer on the field (sees ${pointer})`);
+    // Nothing spills out of the frame.
+    const { x, y } = toVideo(-20, 300);
+    assert.ok(near(see(video, { x, y }), see(ws.path("output/demo/final.mp4"), { x, y })), "the page spills out of its frame");
   });
 
   check("captions appear below the footage without covering it", () => {
@@ -602,6 +646,359 @@ describe("narration reuse", () => {
   });
 });
 
+describe("camera zoom", () => {
+  const PAGE = { width: 1000, height: 800 };
+  const END_SEC = 60;
+  const FULL: Rect = { x: 0, y: 0, ...PAGE };
+  const click = (sec: number, x: number, y: number, extra = {}) => ({
+    id: `at${sec}`, actualStartSec: sec, cursorSec: sec, cursorAction: "click",
+    cursorX: x, cursorY: y, cursorWidth: 100, cursorHeight: 40, ...extra,
+  });
+  const plan = (steps: any[], level = 1.5) => planCamera(steps, level, PAGE, END_SEC);
+  const zoomAt = (view: Rect) => PAGE.width / view.width;
+  const inView = (view: Rect, x: number, y: number) =>
+    x >= view.x && x <= view.x + view.width && y >= view.y && y <= view.y + view.height;
+  const times = Array.from({ length: END_SEC * FPS }, (_, frame) => frame / FPS);
+
+  test("it's on each target when the action happens, and shows the whole page in between", () => {
+    const camera = plan([click(5, 500, 400), click(20, 200, 600)]);
+    assert.deepEqual(camera(0), FULL);
+    assert.ok(Math.abs(zoomAt(camera(5)) - 1.5) < 0.001);
+    const { x, y, width, height } = camera(5);
+    assert.deepEqual([x + width / 2, y + height / 2].map(Math.round), [500, 400]);
+    assert.deepEqual(camera(12), FULL);
+    assert.ok(zoomAt(camera(20)) > 1.49 && inView(camera(20), 200, 600));
+    assert.deepEqual(camera(END_SEC - 1), FULL);
+  });
+
+  test("it never shows past the page's edge or jumps", () => {
+    const corners = [click(5, 995, 5), click(8, 5, 795), click(8.3, 990, 790), click(20, 0, 0), click(23, 500, 799)];
+    const camera = plan(corners, 3);
+    let last = camera(0);
+    for (const sec of times) {
+      const view = camera(sec);
+      assert.ok(view.x >= -0.01 && view.y >= -0.01, `${sec}s: past the top or left`);
+      assert.ok(view.x + view.width <= PAGE.width + 0.01 && view.y + view.height <= PAGE.height + 0.01, `${sec}s: past the bottom or right`);
+      const moved = Math.max(Math.abs(view.x - last.x), Math.abs(view.width - last.width));
+      assert.ok(moved < 100, `${sec}s: jumped ${moved.toFixed(0)}px in one frame`);
+      last = view;
+    }
+    for (const { cursorSec, cursorX, cursorY } of corners) assert.ok(inView(camera(cursorSec), cursorX, cursorY), `${cursorSec}s: target out of view`);
+  });
+
+  test("it never slides across the page: it pulls back in full before the next target", () => {
+    const camera = plan([click(5, 200, 200), click(8, 800, 600)]);
+    assert.ok(zoomAt(camera(5.4)) > 1.49 && zoomAt(camera(8)) > 1.49);
+    assert.ok(times.filter((sec) => sec > 5 && sec < 8 && zoomAt(camera(sec)) === 1).length >= 0.35 * FPS);
+    // Without time for both, the second is seen on the full page.
+    const rushed = plan([click(5, 200, 200), click(6, 800, 600), click(20, 800, 600)]);
+    for (const sec of times) if (sec >= 6 && sec < 19) assert.deepEqual(rushed(sec), FULL, `${sec}s`);
+    assert.ok(zoomAt(rushed(20)) > 1.49);
+  });
+
+  // Like the order form in the demo that this was tuned on.
+  const field = (sec: number, y: number) => click(sec, 500, y, { cursorAction: "fill", cursorWidth: 300, endSec: sec + 0.6 });
+  const form = [field(5, 300), field(5.7, 350), field(6.4, 400)];
+
+  test("a form is one centred view, and so is a button that's in it already", () => {
+    const camera = plan([...form, click(7.1, 500, 450), click(30, 100, 100)]);
+    for (const sec of times) if (sec >= 5 && sec <= 7.5) assert.deepEqual(camera(sec), camera(5), `${sec}s: moved`);
+    const { x, y, width, height } = camera(5);
+    assert.deepEqual([x + width / 2, y + height / 2].map(Math.round), [500, 350]);
+    // A button elsewhere doesn't pull the view towards it.
+    assert.deepEqual(plan([...form, click(7.2, 950, 780)])(5.5), camera(5.5));
+  });
+
+  test("the cursor sets off before each zoom, and gets there before it settles", () => {
+    const steps = [click(5, 800, 200), click(12, 200, 650), ...[field(20, 300), field(20.7, 350)]];
+    const targets = steps.map((s) => ({ startSec: s.cursorSec, x: s.cursorX, y: s.cursorY, isClick: s.cursorAction === "click" }));
+    const camera = plan(steps);
+    const cursor = planCursor(targets, camera, PAGE);
+    for (const { startSec, x, y } of targets.slice(0, 3)) {
+      const around = times.filter((sec) => sec > startSec - 2 && sec <= startSec);
+      const rest = cursor(startSec - 1.2)!;
+      const moves = around.find((sec) => sec > startSec - 1.2 && Math.hypot(cursor(sec)!.x - rest.x, cursor(sec)!.y - rest.y) > 1)!;
+      const zooms = around.find((sec) => zoomAt(camera(sec)) > 1 && sec > startSec - 1)!;
+      assert.ok(zooms - moves > 0.1, `${startSec}s: cursor moved at ${moves}, camera at ${zooms}`);
+      assert.equal(cursor(moves)!.opacity, 1, `${startSec}s: the cursor isn't visible yet`);
+      assert.deepEqual([cursor(startSec - 0.3)!.x, cursor(startSec - 0.3)!.y], [x, y], `${startSec}s: the cursor is late`);
+    }
+    // Within one view there's no zoom to lead, so it arrives as it's needed.
+    assert.ok(cursor(20.6)!.y < 349.9 && Math.abs(cursor(20.7)!.y - 350) < 0.01);
+
+    // Without zoom it only sets off shortly before, and appears where it's first used.
+    const plain = planCursor(targets, plan(steps, 1), PAGE);
+    assert.equal(plain(4.2), null);
+    assert.deepEqual([plain(4.4)!.x, plain(4.4)!.y], [800, 200]);
+    assert.deepEqual([plain(11.5)!.x, plain(12)!.x], [800, 200]);
+    assert.equal(plain(4.9)!.used, null);
+    assert.equal(plain(5)!.used, targets[0]);
+  });
+
+  test("a recording waits just long enough to pull back and zoom in on the next target", () => {
+    const pause = (steps: any[], next: any, level = 1.5) => pauseForCamera(steps, next, level, PAGE);
+    const button = click(7.1, 950, 780);
+    const wait = pause(form, button);
+    assert.ok(wait > 1.5 && wait < 2.5, `${wait}s`);
+    const camera = plan([...form, click(7.1 + wait, 950, 780)]);
+    assert.ok(zoomAt(camera(7)) > 1.49 && zoomAt(camera(7.1 + wait)) > 1.49);
+    assert.ok(times.some((sec) => sec > 7 && sec < 7.1 + wait && zoomAt(camera(sec)) === 1), "it never showed the full page");
+
+    assert.equal(pause(form, button, 1), 0, "zoom is off");
+    assert.equal(pause([], button), 0, "nothing to come back from");
+    assert.equal(pause(form.slice(0, 2), form[2]), 0, "same form");
+    assert.equal(pause(form, click(7.1, 500, 450)), 0, "already in view");
+    assert.equal(pause(form, click(12, 950, 780)), 0, "enough time as it is");
+    assert.equal(pause([...form.slice(0, 2), { ...form[2], pageChanged: true }], button), 0, "a new page is shown in full anyway");
+    assert.equal(pause(form.map((s) => ({ ...s, zoom: false })), button), 0, "left out");
+  });
+
+  test("it pulls back sooner from a click that opened another page", () => {
+    const [stayed, left] = [{}, { pageChanged: true }].map((extra) => plan([click(5, 500, 400, extra)]));
+    assert.ok(zoomAt(stayed(5.9)) > 1.49);
+    assert.ok(zoomAt(left(5.2)) > 1.49);
+    assert.ok(zoomAt(left(5.9)) < 1.2);
+  });
+
+  test("a new page starts in full, and is zoomed into only when something happens on it", () => {
+    // As on a real order form: a click opens it, and typing starts 3s later.
+    const opens = click(10, 900, 700, { pageChanged: true, newViewSec: 10.04 });
+    const camera = plan([opens, click(13.4, 300, 300, { cursorAction: "fill" })]);
+    assert.ok(zoomAt(camera(10.03)) > 1.49, "it left the button before the page changed");
+    for (const sec of times) if (sec >= 10.04 && sec < 12.5) assert.deepEqual(camera(sec), FULL, `${sec}s`);
+    assert.ok(zoomAt(camera(13.4)) > 1.49 && inView(camera(13.4), 300, 300));
+
+    // Sooner than that, the first look still comes first...
+    const hurried = plan([opens, click(10.5, 300, 300, { cursorAction: "fill" }), click(16, 300, 300)]);
+    for (const sec of times) if (sec >= 10.04 && sec < 11) assert.deepEqual(hurried(sec), FULL, `${sec}s`);
+    assert.ok(zoomAt(hurried(12)) > 1.49);
+    // ...and if the page is left again by then, it's never zoomed into.
+    const brief = plan([opens, click(11, 300, 300, { newViewSec: 11.1 }), click(30, 300, 300)]);
+    for (const sec of times) if (sec >= 10.04 && sec < 29) assert.deepEqual(brief(sec), FULL, `${sec}s`);
+  });
+
+  test("new pages are found in the footage, but not smaller changes", (t) => {
+    const ws = new Workspace();
+    t.after(() => ws.remove());
+    const footage = ws.path("pages.mp4");
+    // The last change is only a thin border, about a twelfth of the picture.
+    writePages(footage, VIEWPORT, 25, [["red", "red", 2], ["blue", "blue", 2], ["blue", "white", 2, 15]]);
+    const step = (id: string, sec: number, extra = {}) => ({ id, actualStartSec: sec, cursorSec: sec, cursorAction: "click", ...extra });
+    // By footage frame, each of which is on screen from half a frame early.
+    const find = (...steps: any[]) =>
+      Object.fromEntries(
+        Object.entries(findNewViews([...steps, step("end", 5, { cursorAction: "fill" })], footage)).map(([id, sec]) => [id, Math.ceil(sec * 25) / 25])
+      );
+    assert.deepEqual(find(step("a", 1.9), step("b", 3)), { a: 2 });
+    assert.deepEqual(find(step("a", 2.05), step("b", 3)), { a: 2 }, "recorded just before the click was noted");
+    assert.deepEqual(find(step("a", 1), step("b", 1.5)), { b: 2 }, "it belongs to the step just before it");
+    assert.deepEqual(find(step("a", 3.9)), {}, "a small change on the same page");
+    assert.deepEqual(find(step("a", 3.9, { pageChanged: true })), { a: 4 }, "a small change, but a new page");
+    assert.deepEqual(find(step("a", 1.9, { cursorAction: "fill" })), {});
+    assert.deepEqual(find({ id: "a", action: "goto", actualStartSec: 1.5 }), { a: 2 });
+
+    // The scroll to the next target can change as much as a new page.
+    assert.deepEqual(find(step("a", 1), step("b", 2.4, { scrollSec: 1.95, cursorAction: "fill" })), {}, "the next step's scroll");
+    // What opens during a wait belongs to the step before it.
+    const wait = (sec: number, extra = {}) => ({ id: `wait${sec}`, action: "waitFor", actualStartSec: sec, ...extra });
+    assert.deepEqual(find(step("a", 1), wait(1.4), wait(3)), { a: 2 }, "during a wait");
+    assert.deepEqual(find(step("a", 1), wait(1.4, { pageChanged: true })), { a: 2 }, "a new page during a wait");
+    assert.deepEqual(find(step("a", 1, { cursorAction: "fill" }), wait(1.4, { pageChanged: true })), { a: 2 }, "opened by typing");
+  });
+
+  test("the zoom ends on the very frame that the new page appears", async (t) => {
+    const ws = new Workspace();
+    t.after(() => ws.remove());
+    // Video frames at 30 a second rarely line up with footage at 25; these
+    // lengths cover a page change that does and one that doesn't.
+    writePages(ws.path("output/demo/raw-capture.webm"), VIEWPORT, 25, [["red", "yellow", 2], ["blue", "white", 2.44], ["green", "black", 1]]);
+    const at = (id: string, sec: number) => ({ startSec: sec, durationSec: 0, ...click(sec, 400, 300, { id, pageChanged: true }) });
+    ws.write("output/demo/timing.json", { viewport: VIEWPORT, padding: PADDING, musicPath: null, actualDurationSec: 5.4, steps: [at("a", 1.95), at("b", 4.4)] });
+    fs.utimesSync(ws.path("output/demo/timing.json"), 1000, 1000);
+    ws.write("steps/demo.json", { meta: { zoom: 2 }, steps: ["a", "b"].map((id) => ({ id, action: "click", selector: "x" })) });
+    const { code, output } = await ws.run("render", ["steps/demo.json", `--scale=${RENDER_SCALE}`]);
+    assert.equal(code, 0, output.slice(-3000));
+    // Only a full view reaches the border.
+    const { x, y } = toVideo(25, 300);
+    const edge = colorOverTime(ws.path("output/demo/final.mp4"), x, y, 6, FPS);
+    const red = edge.findIndex((c) => near(c, [255, 0, 0]));
+    assert.ok(red > 0 && red < 2 * FPS, "it never zoomed in on the first page");
+    const seen = edge.slice(red).map((c) =>
+      near(c, [255, 0, 0]) ? "1 zoomed" : near(c, [255, 255, 255]) ? "2 full" : near(c, [0, 0, 255]) ? "2 zoomed" : near(c, [0, 0, 0]) ? "3 full" : `wrong: ${c}`
+    );
+    assert.deepEqual(seen.filter((s, i) => s !== seen[i - 1]), ["1 zoomed", "2 full", "2 zoomed", "3 full"]);
+  });
+
+  test("big targets are zoomed into less, or not at all", () => {
+    const [half, all] = [600, 1000].map((cursorWidth) => plan([click(5, 500, 400, { cursorWidth })])(5));
+    assert.ok(zoomAt(half) > 1.1 && zoomAt(half) < 1.2, `${zoomAt(half)}`);
+    assert.deepEqual(all, FULL);
+  });
+
+  test("a step can be left out, or point the camera at something else", () => {
+    assert.deepEqual(plan([click(5, 100, 100, { zoom: false })])(5), FULL);
+    // Even right after something that was zoomed in on, the step is seen in full.
+    const button = (sec: number) => click(sec, 950, 780, { zoom: false });
+    const wait = pauseForCamera(form, button(7.1), 1.5, PAGE);
+    assert.ok(wait > 0.5 && wait < 1.5, `${wait}s`);
+    const paused = plan([...form, button(7.1 + wait)]);
+    assert.ok(zoomAt(paused(7)) > 1.49, "it left the form early");
+    assert.deepEqual(paused(7.1 + wait), FULL, "the button was clicked out of view");
+    // The same goes for a step that points the camera elsewhere.
+    const elsewhere = click(12, 950, 780, { zoomBox: { x: 100, y: 100, width: 100, height: 40 }, zoomSec: 12.1 });
+    assert.deepEqual(plan([...form, elsewhere])(12), FULL);
+    const message = { zoomBox: { x: 800, y: 700, width: 100, height: 40 }, zoomSec: 5.5 };
+    const camera = plan([click(5, 100, 100, message), click(12, 100, 100)]);
+    assert.deepEqual(camera(5.4), FULL, "it moved before the message appeared");
+    assert.ok(inView(camera(6.5), 800, 700) && inView(camera(6.5), 900, 740) && !inView(camera(6.5), 100, 100));
+    // Recordings from before sizes were measured, and level 1.
+    assert.ok(zoomAt(plan([click(5, 500, 400, { cursorWidth: undefined, cursorHeight: undefined })])(5)) > 1.49);
+    assert.deepEqual(plan([click(5, 500, 400)], 1)(5), FULL);
+  });
+
+  test("settings are off by default, and mistakes are refused", () => {
+    assert.deepEqual([undefined, null, "off", "gentle", 1, 2.5].map(zoomLevel), [1, 1, 1, 1.35, 1, 2.5]);
+    for (const bad of ["big", "", true, 0.5, 4, NaN, "toString"]) assert.throws(() => zoomLevel(bad), /meta\.zoom must be/, String(bad));
+    for (const good of [undefined, false, "#toast"]) assert.equal(stepZoomProblem(good), null);
+    for (const bad of [true, "", " ", 2, null]) assert.ok(stepZoomProblem(bad), String(bad));
+
+    const steps = [{ id: "a", zoom: false }, { id: "b", zoom: "#toast" }, { id: "c" }];
+    const recorded = (zoomSelector?: string, c = {}) => ({ steps: [{ id: "a" }, { id: "b", zoomSelector }, { id: "c", ...c }] });
+    const list = { meta: { zoom: "gentle" }, steps };
+    assert.deepEqual(zoomForRender(list, recorded("#toast")), { level: 1.35, skip: ["a"] });
+    assert.throws(() => zoomForRender(list, recorded("#old")), /b: .*changed since the recording/);
+    assert.throws(() => zoomForRender(list, recorded("#toast", { zoomSelector: "#gone" })), /c: .*changed/);
+    assert.deepEqual(zoomForRender({ steps }, recorded()), { level: 1, skip: [] });
+  });
+});
+
+describe("recording for the camera", () => {
+  const button = (id: string, style: string, onclick = "") => `<button id="${id}" style="position:absolute;${style}" onclick="${onclick}">${id}</button>`;
+  // Typing brings up #undo for 2 seconds, and moves #mover after 1.5.
+  const form = `<body style="margin:0;background:#fff"><input id="name" style="position:absolute;top:60px;left:60px">
+    ${button("undo", "right:10px;bottom:10px;visibility:hidden")}${button("mover", "right:10px;top:500px;height:20px")}
+    <script>
+      document.getElementById("name").oninput = () => {
+        const undo = document.getElementById("undo");
+        undo.style.visibility = "visible";
+        clearTimeout(window.hiding);
+        window.hiding = setTimeout(() => (undo.style.visibility = "hidden"), 2000);
+        setTimeout(() => (document.getElementById("mover").style.top = "200px"), 1500);
+      };
+    </script>`;
+  const PAGES = {
+    "/dark": `<body style="margin:0;background:#111">${button("go", "top:100px", "document.body.style.background='#fff'")}`,
+    "/long": `<body style="margin:0"><div style="height:3000px;background:repeating-linear-gradient(#fff 0 90px,#235 90px 200px)"></div>
+      ${button("top", "top:100px;left:100px")}${button("far", "top:1730px;left:500px")}`,
+    "/login": `<body style="margin:0;background:#fff">${button("in", "top:400px;left:600px", "setTimeout(() => (location.href = '/home'), 700)")}`,
+    "/home": `<body style="margin:0;background:#246"><h1 id="home">Home</h1>`,
+    "/form": form,
+  };
+  const open = (path: string) => ({ id: "open", action: "goto", path, postDelayMs: 2500 });
+  const type = { id: "type", action: "fill", selector: "#name", value: "Jo" };
+  let ws: Workspace;
+  let site: Awaited<ReturnType<typeof startSite>>;
+  before(async () => {
+    ws = new Workspace();
+    site = await startSite(PAGES);
+    ws.write("config/test.json", { baseUrl: site.baseUrl, testSite: true, viewport: VIEWPORT });
+  });
+  after(() => {
+    site.close();
+    ws.remove();
+  });
+  const run = (script: string, demo: string, steps: any[]) => {
+    ws.write(`steps/${demo}.json`, { meta: { env: "test", zoom: "gentle" }, steps });
+    ws.write(`output/${demo}/timing.json`, { viewport: VIEWPORT, steps: steps.map((s) => ({ id: s.id, startSec: 0, durationSec: 0 })) });
+    return ws.run(script, [`steps/${demo}.json`]);
+  };
+  /** Records a demo, and gives its timing and the new pages found in its footage. */
+  const record = async (demo: string, steps: any[]) => {
+    const { code, output } = await run("capture", demo, steps);
+    assert.equal(code, 0, output);
+    const timing = ws.timing(demo);
+    const footage = ws.path(`output/${demo}/trimmed.mp4`);
+    trimStart(ws.path(`output/${demo}/raw-capture.webm`), timing.footageStartSec, footage);
+    const recorded = timing.steps.map((s: any, i: number) => ({ ...s, action: steps[i].action }));
+    return { timing, output, step: (id: string) => recorded.find((s: any) => s.id === id), newViews: findNewViews(recorded, footage) };
+  };
+
+  test("the sync flash is told apart from a dark app turning white", async () => {
+    const flashIn = (name: string, ...pages: Parameters<typeof writePages>[3]) => {
+      writePages(ws.path(name), VIEWPORT, 25, pages);
+      const { sec, exact } = findFlash(ws.path(name));
+      return { sec: Math.round(sec * 100) / 100, exact };
+    };
+    const dark = "0x111111";
+    assert.deepEqual(flashIn("a.mp4", ["black", "black", 0.6], ["white", "white", 0.2], [dark, dark, 2], ["white", "white", 1]), { sec: 0.8, exact: true });
+    assert.deepEqual(flashIn("b.mp4", ["black", "black", 0.6], [dark, dark, 0.9], ["white", "white", 1]), { sec: 0.8, exact: false }, "its white was missed");
+    assert.deepEqual(flashIn("c.mp4", ["white", "white", 2], [dark, dark, 1], ["white", "white", 1]), { sec: 0, exact: false }, "there was none");
+
+    // Whether a recording catches a white that isn't held is down to luck, so
+    // that's checked here.
+    const calls: (string | number)[] = [];
+    const page = { evaluate: async (code: string) => calls.push(code.match(/"(\w+)"/)![1]), waitForTimeout: async (ms: number) => calls.push(ms) };
+    await flash(page as any);
+    assert.deepEqual([calls[0], calls[2]], ["black", "white"]);
+    assert.ok(Number(calls[3]) >= 100, `white is held for ${calls[3]}ms`);
+
+    const { timing, output } = await record("dark", [open("/dark"), { id: "go", action: "click", selector: "#go", postDelayMs: 1000 }]);
+    assert.ok(timing.footageStartSec > 0.5 && timing.footageStartSec < 1.5, `starts at ${timing.footageStartSec}s`);
+    assert.doesNotMatch(output, /couldn't be found/, "its white wasn't recorded");
+    // The clicked page turns white when the timing says so.
+    const picture = colorOverTime(ws.path("output/dark/trimmed.mp4"), 400, 400, 10, FPS);
+    assert.ok(near(picture[0], [17, 17, 17]) || near(picture[0], [255, 255, 255]), `begins with ${picture[0]}`);
+    const whiteSec = picture.findIndex((c, i) => i > FPS && near(c, [255, 255, 255])) / FPS;
+    const clickSec = timing.steps[1].cursorSec;
+    assert.ok(Math.abs(whiteSec - clickSec) < MAX_SYNC_ERROR_SEC, `clicked at ${clickSec}s, turned white at ${whiteSec}s`);
+  });
+
+  test("scrolling to a target isn't taken for a new page, so it's still zoomed in on", async () => {
+    const { step, newViews, timing } = await record("long", [
+      open("/long"),
+      { id: "top", action: "click", selector: "#top", postDelayMs: 5000 },
+      { id: "far", action: "click", selector: "#far", postDelayMs: 1500 },
+    ]);
+    assert.equal(newViews.top, undefined, `a new page at ${newViews.top}s, but #far was only clicked at ${step("far").cursorSec}s`);
+    assert.ok(step("far").scrollSec < step("far").cursorSec);
+    const steps = timing.steps.map((s: any) => ({ ...s, newViewSec: newViews[s.id] }));
+    assert.ok(VIEWPORT.width / planCamera(steps, 1.35, VIEWPORT, 60)(step("far").cursorSec).width > 1.3, "it wasn't zoomed in on");
+  });
+
+  test("a page that opens while waiting for it starts in full", async () => {
+    const { step, newViews, timing } = await record("login", [
+      open("/login"),
+      { id: "in", action: "click", selector: "#in" },
+      { id: "wait", action: "waitFor", selector: "#home", postDelayMs: 1500 },
+    ]);
+    const clickSec = step("in").cursorSec;
+    assert.ok(newViews.in > clickSec + 0.5 && newViews.in < clickSec + 2, `clicked at ${clickSec}s, new page at ${newViews.in}s`);
+    const steps = timing.steps.map((s: any) => ({ ...s, newViewSec: newViews[s.id] }));
+    assert.equal(planCamera(steps, 1.35, VIEWPORT, 60)(newViews.in).width, VIEWPORT.width);
+  });
+
+  test("a target that moves during a pause for the camera is measured again", async () => {
+    const { step } = await record("mover", [open("/form"), type, { id: "mover", action: "click", selector: "#mover" }]);
+    assert.ok(step("mover").cursorSec - step("type").endSec > 1.5, "there was no pause to move in");
+    assert.equal(step("mover").cursorY, 210);
+  });
+
+  test("a button that's gone before the camera gets there is caught in the rehearsal", async () => {
+    const undo = { id: "undo", action: "click", selector: "#undo" };
+    const paused = await run("check", "undo", [open("/form"), type, undo]);
+    assert.equal(paused.code, 1, paused.output);
+    assert.match(paused.output, /FAILED at undo[\s\S]*"cameraPause": false/);
+
+    const steps = [open("/form"), type, { ...undo, cameraPause: false }];
+    const rushed = await run("check", "rushed", steps);
+    assert.equal(rushed.code, 0, rushed.output);
+    await record("rushed", steps);
+
+    const mistake = await run("check", "mistake", [open("/form"), { ...undo, cameraPause: true }]);
+    assert.match(mistake.output, /undo: "cameraPause" can only be false/);
+  });
+});
+
 describe("footage frames", () => {
   test("every frame of the video shows the footage from that moment", async (t) => {
     const ws = new Workspace();
@@ -841,6 +1238,54 @@ describe("rehearsal", () => {
     assert.deepEqual(pressed, ["Late", "Open cart"]);
     assert.equal(fs.readFileSync(ws.path("output/demo/timing.json"), "utf-8"), "old timing");
     assert.equal(fs.readFileSync(ws.path("output/demo/final.mp4"), "utf-8"), "old video");
+    fs.rmSync(ws.path("output/demo"), { recursive: true });
+  });
+
+  test("a step's zoom target is measured, and one that isn't there is only a warning", async () => {
+    const order = { id: "order", action: "click", selector: "#order", makesChanges: false, zoom: "#result" };
+    const ghost = { id: "cart", action: "click", selector: "#open", zoom: "#ghost" };
+    const steps = [open, order, ghost];
+    const rehearsal = await rehearse(steps);
+    assert.equal(rehearsal.code, 0, rehearsal.output);
+    assert.match(rehearsal.output, /WARNING: can't zoom in on #ghost/);
+    assert.doesNotMatch(rehearsal.output, /can't zoom in on #result/);
+
+    // As tts would write it, after the step list; the leftovers are from an earlier capture.
+    ws.write("output/demo/timing.json", { steps: steps.map(({ id }) => ({ id, startSec: 0, durationSec: 0, zoomBox: "old", pageChanged: true })) });
+    const capture = await ws.run("capture", ["steps/demo.json"]);
+    assert.equal(capture.code, 0, capture.output);
+    const [first, ordered, missed] = ws.timing("demo").steps;
+    assert.equal(first.zoomBox, undefined);
+    assert.equal(ordered.zoomSelector, "#result");
+    assert.ok(ordered.zoomBox.width > 0 && ordered.zoomBox.height > 0 && ordered.zoomSec >= ordered.cursorSec);
+    assert.deepEqual([missed.zoomSelector, missed.zoomBox, missed.pageChanged], ["#ghost", undefined, undefined]);
+    fs.rmSync(ws.path("output/demo"), { recursive: true });
+
+    // With the zoom on, there's a pause before a button elsewhere on the page.
+    // The wait gets past the full view that a new page starts with.
+    const apart = [open, { id: "look", action: "wait", ms: 2500 }, { id: "name", action: "fill", selector: "#full-name", value: "Jo" }, { id: "last", action: "click", selector: "#bottom" }];
+    for (const zoom of ["off", 3]) {
+      ws.write("steps/demo.json", { meta: { env: "test", zoom }, steps: apart });
+      ws.write("output/demo/timing.json", { steps: apart.map(({ id }) => ({ id, startSec: 0, durationSec: 0 })) });
+      const { code, output } = await ws.run("capture", ["steps/demo.json"]);
+      assert.equal(code, 0, output);
+      const [, , name, last] = ws.timing("demo").steps;
+      const gap = last.cursorSec - name.endSec;
+      assert.ok(zoom === "off" ? gap < 0.5 : gap > 2 && gap < 3, `zoom ${zoom}: waited ${gap.toFixed(2)}s`);
+      assert.ok(last.cursorSec - last.actualStartSec < 0.3, "its narration would start before the pause");
+      fs.rmSync(ws.path("output/demo"), { recursive: true });
+    }
+
+    const bad = await rehearse([open, { ...order, zoom: true }]);
+    assert.equal(bad.code, 1);
+    assert.match(bad.output, /order: "zoom" must be false, or a selector/);
+
+    const away = [open, { id: "leave", action: "click", selector: "#leave" }];
+    ws.write("steps/demo.json", { meta: { env: "test" }, steps: away });
+    ws.write("output/demo/timing.json", { steps: away.map(({ id }) => ({ id, startSec: 0, durationSec: 0 })) });
+    const leaving = await ws.run("capture", ["steps/demo.json"]);
+    assert.equal(leaving.code, 0, leaving.output);
+    assert.deepEqual(ws.timing("demo").steps.map((s: any) => s.pageChanged), [true, true]);
     fs.rmSync(ws.path("output/demo"), { recursive: true });
   });
 

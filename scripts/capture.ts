@@ -5,12 +5,14 @@
  * Usage:
  *   npm run capture -- steps/example-flow.json --env staging
  */
-import type { Page } from "playwright";
 import fs from "node:fs";
 import { demoPaths } from "./demo-paths";
+import { Observer } from "./observe";
 import { loadConfig, openSession, requireSavedLogin } from "./session";
-import { type Step, confirmExpected, performStep } from "./steps";
+import { type Step, confirmExpected, findZoomTarget, performStep } from "./steps";
+import { findFlash, flash } from "./sync-mark";
 import { typingDurationMs } from "./typing";
+import { zoomLevel } from "./zoom";
 
 const args = process.argv.slice(2);
 const stepFile = args[0];
@@ -30,45 +32,9 @@ const envName = args.includes("--env")
   ? args[args.indexOf("--env") + 1]
   : data.meta?.env ?? "staging";
 
-// Upper bound on scrolling a target into view purely to measure it.
-const CURSOR_SCROLL_TIMEOUT_MS = 1000;
-
-// Records where (viewport coordinates) and when (seconds into the recording)
-// the synthetic cursor should land for a step. Call it right before the real
-// action, except for hover (see there). The target is scrolled into view
-// first: Playwright's actions do that themselves, so a position measured
-// before it would be off-screen for anything below the fold.
-async function recordCursorTarget(
-  page: Page,
-  step: Step,
-  t: any,
-  captureStart: number
-) {
-  const target = page.locator(step.selector!);
-  if (step.action === "click") {
-    // A trial run scrolls and waits until the target can really be acted on
-    // (e.g. a button that is still disabled) without acting, so the ripple
-    // doesn't play before the click. If it times out, so would the action.
-    await target.click({ trial: true });
-  } else if (step.action !== "hover") {
-    // fill/select have no trial mode. scrollIntoViewIfNeeded also waits for
-    // the target to stop moving, which they don't need, so an element that
-    // never settles must not fail the capture here.
-    await target.waitFor();
-    await target
-      .scrollIntoViewIfNeeded({ timeout: CURSOR_SCROLL_TIMEOUT_MS })
-      .catch(() => {});
-  }
-  const box = await target.boundingBox();
-  if (!box || !t) return;
-  t.cursorX = Math.round(box.x + box.width / 2);
-  t.cursorY = Math.round(box.y + box.height / 2);
-  t.cursorAction = step.action;
-  t.cursorSec = (Date.now() - captureStart) / 1000;
-}
-
 async function main() {
   const config = loadConfig(envName);
+  const zoom = zoomLevel(data.meta?.zoom);
   const steps: Step[] = data.steps;
 
   let timing: any = null;
@@ -119,10 +85,9 @@ async function main() {
   });
 
   const page = await context.newPage();
-  // Playwright starts recording when the page is created, so this is time
-  // zero of the footage. Every observed time written to timing.json is
-  // relative to it.
-  const captureStart = Date.now();
+  // Time zero, which every observed time written to timing.json is relative
+  // to. It's found in the footage again below.
+  const captureStart = await flash(page);
 
   const timingById = new Map(
     (timing?.steps ?? []).map((t: any) => [t.id, t])
@@ -135,24 +100,26 @@ async function main() {
   // Root.tsx can size the composition to what actually happened instead of
   // silently truncating to the planned narration length.
 
+  const observer = new Observer(page, () => (Date.now() - captureStart) / 1000, zoom, viewport);
+
   for (const step of steps) {
     console.log(`Executing ${step.id}: ${step.action}`);
-    const actionStart = Date.now();
-    const t = timingById.get(step.id) as any;
-    if (t) {
-      // When this step really began, as opposed to tts.ts's planned startSec.
-      // The composite places narration and captions by this, so a slow page
-      // delays them along with the footage instead of leaving them behind.
-      t.actualStartSec = (actionStart - captureStart) / 1000;
-      // Drop observations left over from an earlier capture of this timing.
-      delete t.cursorX;
-      delete t.cursorY;
-      delete t.cursorAction;
-      delete t.cursorSec;
-    }
+    let actionStart = Date.now();
+    const t: any = timingById.get(step.id) ?? {};
+    // actualStartSec is when this step really began, as opposed to tts.ts's
+    // planned startSec. The composite places narration and captions by it, so a
+    // slow page delays them along with the footage instead of leaving them
+    // behind. A step counts as starting after any pause made for the camera or
+    // a scroll, so that its narration still begins with its click, and gets its
+    // full time.
+    const startAfter = (pausedMs: number) => {
+      actionStart += pausedMs;
+      t.actualStartSec += pausedMs / 1000;
+    };
+    startAfter(await observer.begin(step, t));
 
     const narrationDurationMs =
-      t && typeof t.durationSec === "number" ? t.durationSec * 1000 : 1200;
+      typeof t.durationSec === "number" ? t.durationSec * 1000 : 1200;
     const typingMs =
       step.action === "fill" ? typingDurationMs(step.value ?? "", narrationDurationMs) : 0;
 
@@ -164,10 +131,23 @@ async function main() {
     await performStep(page, step, {
       baseUrl: config.baseUrl,
       typingMs,
-      onTarget: () => recordCursorTarget(page, step, t, captureStart),
+      onTarget: async () => {
+        startAfter(await observer.target(step, t));
+      },
       onWarning: (message) => console.warn(message),
     });
     await confirmExpected(page, step);
+
+    // Measured even if meta.zoom is off, so turning it on later only takes a
+    // new render.
+    if (typeof step.zoom === "string") {
+      t.zoomSelector = step.zoom;
+      const box = await findZoomTarget(page, step, (message) => console.warn(message));
+      if (box) {
+        t.zoomBox = box;
+        t.zoomSec = (Date.now() - captureStart) / 1000;
+      }
+    }
 
     // Pace this step's total on-screen time (action + dwell) to match its
     // narration clip, so the final composite doesn't need to time-warp
@@ -190,12 +170,20 @@ async function main() {
       );
     }
     await page.waitForTimeout(remainingMs);
+    observer.end(step, t);
   }
 
   await context.close();
   await browser.close();
 
   const actualDurationSec = (Date.now() - captureStart) / 1000;
+
+  const recorded = await page.video()?.path();
+  if (!recorded) throw new Error("No recording produced.");
+  const footageStart = findFlash(recorded);
+  if (!footageStart.exact) {
+    console.warn("The start of the recording couldn't be found, so sound and picture may be slightly out of step.");
+  }
 
   // Persist the viewport and real elapsed capture time back into
   // timing.json so Root.tsx can size the Remotion composition to match the
@@ -204,7 +192,7 @@ async function main() {
   fs.writeFileSync(
     timingPath,
     JSON.stringify(
-      { ...(timing ?? { totalDurationSec: 0, steps: [] }), viewport, actualDurationSec },
+      { ...(timing ?? { totalDurationSec: 0, steps: [] }), viewport, actualDurationSec, footageStartSec: footageStart.sec },
       null,
       2
     )
@@ -226,8 +214,6 @@ async function main() {
   // timing.json's own mtime, not the clock: a Date only has whole
   // milliseconds, so "now" can land just before a file written in the same
   // millisecond, and Linux's bash compares finely enough to notice.
-  const recorded = await page.video()?.path();
-  if (!recorded) throw new Error("No recording produced.");
   fs.renameSync(recorded, out.rawCapture);
   const afterTiming = new Date(fs.statSync(timingPath).mtimeMs + 2);
   fs.utimesSync(out.rawCapture, afterTiming, afterTiming);

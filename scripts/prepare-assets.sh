@@ -41,7 +41,13 @@ fi
 
 mkdir -p "$PUBLIC"
 
-ffmpeg -y -i "$DEMO_DIR/raw-capture.webm" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$PUBLIC/raw-capture.mp4"
+# Leaves out what was recorded before capture.ts's time zero (see
+# scripts/sync-mark.ts). Older recordings don't say, so nothing is cut.
+FOOTAGE_START=$(node -e "
+  const t = JSON.parse(require('fs').readFileSync(process.env.TIMING, 'utf-8'));
+  process.stdout.write(String(t.footageStartSec ?? 0));
+")
+ffmpeg -y -i "$DEMO_DIR/raw-capture.webm" -ss "$FOOTAGE_START" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$PUBLIC/raw-capture.mp4"
 
 # One narration clip per step, each placed at its own time by Composition.tsx.
 # (Joining them into a single track adds a little MP3 padding per join, which
@@ -111,6 +117,9 @@ fi
 # How loud to play it, from meta.musicVolume and how loud it and the narration are.
 MUSIC_GAIN=$(tsx scripts/music-volume.ts "$STEP_FILE" "$TIMING" "$PUBLIC/music-track.mp3")
 
+# The camera zoom, from meta.zoom and any step's own zoom.
+ZOOM=$(tsx scripts/zoom-settings.ts "$STEP_FILE" "$TIMING" "$PUBLIC/raw-capture.mp4")
+
 # meta.background (resolved by tts.ts into timing.json) is a single string
 # with three meanings, mirroring meta.musicPath's resolution above:
 #   - key absent, or set but not an existing file -> treated as a CSS value
@@ -157,6 +166,12 @@ node -e "
   t.backgroundImageStaged = ${BACKGROUND_IMAGE_STAGED};
   t.logoStaged = ${LOGO_STAGED};
   t.musicGain = ${MUSIC_GAIN};
+  const zoom = ${ZOOM};
+  t.zoom = zoom.level;
+  for (const s of t.steps) {
+    if (zoom.skip.includes(s.id)) s.zoom = false;
+    s.newViewSec = zoom.newViews[s.id];
+  }
   fs.writeFileSync(process.env.RENDER_PROPS, JSON.stringify(t, null, 2));
 "
 

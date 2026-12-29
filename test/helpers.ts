@@ -42,6 +42,21 @@ export async function startServer(delayMs: number, page = "page.html") {
   };
 }
 
+/** Serves small pages written in the test itself, by path. */
+export async function startSite(pages: Record<string, string>) {
+  const server = http.createServer((req, res) => {
+    res.setHeader("content-type", "text/html").end(pages[req.url ?? ""] ?? "");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
 /**
  * A throwaway copy of the pipeline, so tests never touch the repo's own
  * output/, config/ or steps/.
@@ -138,6 +153,22 @@ export function writeNumberedFootage(file: string, size: { width: number; height
     "-vf", `geq=lum='if(mod(floor(N/pow(2,floor(X/${size.width / 10}))),2),235,16)':cb=128:cr=128`,
     "-c:v", "libx264", "-g", "1", "-pix_fmt", "yuv420p", file,
   ]);
+}
+
+/** Writes footage of plain pages, each a colour with a border of another (60 px unless given), shown for some seconds. */
+export function writePages(file: string, size: { width: number; height: number }, fps: number, pages: [color: string, border: string, seconds: number, thickness?: number][]) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const inputs = pages.flatMap(([color, , seconds]) => [
+    "-f", "lavfi", "-i", `color=${color}:s=${size.width}x${size.height}:r=${fps}:d=${seconds}`,
+  ]);
+  const borders = pages.map(([, border, , thickness = 60], i) => `[${i}:v]drawbox=color=${border}:t=${thickness}[p${i}];`).join("");
+  const joined = `${pages.map((_, i) => `[p${i}]`).join("")}concat=n=${pages.length}:v=1`;
+  execFileSync("ffmpeg", ["-v", "error", ...inputs, "-filter_complex", borders + joined, "-b:v", "4M", file]);
+}
+
+/** Writes a copy of some footage without its first `sec` seconds, as prepare-assets.sh does. */
+export function trimStart(from: string, sec: number, to: string) {
+  execFileSync("ffmpeg", ["-v", "error", "-i", from, "-ss", String(sec), to]);
 }
 
 function ffmpeg(args: string[]): Buffer {

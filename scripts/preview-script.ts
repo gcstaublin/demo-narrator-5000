@@ -12,6 +12,7 @@ import fs from "node:fs";
 import { musicGapDb } from "./music";
 import { DEFAULT_VOICE, voiceProblem } from "./speech";
 import { typingDurationMs } from "./typing";
+import { zoomLevel } from "./zoom";
 
 const STEP_FILE = process.argv[2];
 if (!STEP_FILE) {
@@ -47,7 +48,7 @@ console.log(
     meta.musicPath === null
       ? "none"
       : `${meta.musicPath ?? "auto-detect from assets/"}, ${musicGapDb(meta.musicVolume)} dB below the narration`
-  }`
+  }  |  zoom: ${zoomLevel(meta.zoom) > 1 ? `up to ${zoomLevel(meta.zoom)}x` : "off"}`
 );
 const problem = voiceProblem(meta.voice ?? DEFAULT_VOICE);
 if (problem) console.log(`Warning: ${problem}`);

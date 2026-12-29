@@ -24,6 +24,7 @@
 <input type="date" id="date" />
 <select id="size"><option value="s">Small</option><option value="l">Large</option></select>
 <div id="result" role="status"></div>
+<button id="bottom" style="position: fixed; right: 0; bottom: 0">Bottom</button>
 <script>
   const byId = (id) => document.getElementById(id);
   const say = (text) => (byId("result").textContent = text);

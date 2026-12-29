@@ -10,7 +10,9 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
+import { type Rect, planCamera } from "./camera";
 import { scheduleCaption, splitCaption } from "./captions";
+import { type CursorTarget, planCursor } from "./cursor";
 
 // One demo's timing.json plus what prepare-assets.sh staged, passed in by
 // scripts/render.sh via --props so that each demo renders from its own folder.
@@ -104,6 +106,19 @@ export const DemoComposite: React.FC<Timing> = (timing) => {
   const left = (CANVAS_WIDTH - scaledWidth) / 2;
   const top = (CANVAS_HEIGHT - scaledHeight) / 2;
 
+  // Which part of the page is in view; all of it unless meta.zoom is on.
+  const zoomed = (timing.zoom ?? 1) > 1;
+  const camera = useMemo(
+    () =>
+      planCamera(
+        timing.steps ?? [],
+        timing.zoom ?? 1,
+        { width: contentWidth, height: contentHeight },
+        mainContentFrames / FPS
+      ),
+    [timing.steps, timing.zoom, contentWidth, contentHeight, mainContentFrames]
+  );
+
   return (
     <AbsoluteFill>
       {/* Spans the full video (intro + demo + outro), not just the
@@ -153,7 +168,7 @@ export const DemoComposite: React.FC<Timing> = (timing) => {
               report a seek as done while still painting the previous picture,
               which put stale frames in the finished video. This one extracts
               each frame with FFmpeg instead. */}
-          <OffthreadVideo src={staticFile("raw-capture.mp4")} style={{ width: "100%", height: "100%" }} />
+          <Footage camera={camera} scale={scale} pageWidth={contentWidth} />
         </div>
 
         {narratedSteps
@@ -164,7 +179,25 @@ export const DemoComposite: React.FC<Timing> = (timing) => {
             </Sequence>
           ))}
 
-        <CursorOverlay targets={cursorTargets} scale={scale} left={left} top={top} />
+        {/* Zooming can take the cursor's target out of view, so then it's cut
+            off at the footage's edge like the page itself. */}
+        <AbsoluteFill
+          style={{
+            clipPath: zoomed
+              ? `inset(${top}px ${left}px ${top}px ${left}px round ${cornerRadius}px)`
+              : undefined,
+          }}
+        >
+          <CursorOverlay
+            targets={cursorTargets}
+            camera={camera}
+            pageWidth={contentWidth}
+            pageHeight={contentHeight}
+            scale={scale}
+            left={left}
+            top={top}
+          />
+        </AbsoluteFill>
 
         {showCaptions &&
           narratedSteps.map((s: any) => (
@@ -197,6 +230,32 @@ export const DemoComposite: React.FC<Timing> = (timing) => {
         </Sequence>
       )}
     </AbsoluteFill>
+  );
+};
+
+type Camera = (sec: number) => Rect;
+
+// The recording, enlarged and moved so that the camera's view fills the frame.
+const Footage: React.FC<{ camera: Camera; scale: number; pageWidth: number }> = ({
+  camera,
+  scale,
+  pageWidth,
+}) => {
+  const view = camera(useCurrentFrame() / FPS);
+  const zoom = pageWidth / view.width;
+  return (
+    <OffthreadVideo
+      src={staticFile("raw-capture.mp4")}
+      style={{
+        width: "100%",
+        height: "100%",
+        transformOrigin: "0 0",
+        transform:
+          zoom === 1
+            ? undefined
+            : `translate(${-view.x * scale * zoom}px, ${-view.y * scale * zoom}px) scale(${zoom})`,
+      }}
+    />
   );
 };
 
@@ -276,74 +335,39 @@ const TitleCard: React.FC<{
   );
 };
 
-type CursorTarget = { startSec: number; x: number; y: number; isClick: boolean };
-
-// How long the cursor takes to glide between two consecutive targets, and
-// how long a click's ripple takes to expand and fade. Both are tuned by
-// feel, not derived from anything in timing.json.
-const CURSOR_TRAVEL_SEC = 0.45;
+// How long a click's ripple takes to expand and fade, tuned by feel.
 const CLICK_RIPPLE_SEC = 0.65;
-const CURSOR_FADE_SEC = 0.3;
 
 const lerp = (a: number, b: number, p: number) => a + (b - a) * p;
-const easeInOutCubic = (p: number) =>
-  p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
-
 // Draws a synthetic pointer that eases between each real click/fill target
 // (in the gap before the next action fires) and holds through the action's
 // narration window, with a small ripple on clicks — since Playwright's
 // automated actions never move a visible cursor of their own, this is
-// wholly synthesized from the target points capture.ts records.
+// wholly synthesized from the target points capture.ts records. cursor.ts
+// decides where it is when.
 const CursorOverlay: React.FC<{
   targets: CursorTarget[];
+  camera: Camera;
+  pageWidth: number;
+  pageHeight: number;
   scale: number;
   left: number;
   top: number;
-}> = ({ targets, scale, left, top }) => {
+}> = ({ targets, camera, pageWidth, pageHeight, scale, left, top }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const t = frame / fps;
 
-  if (targets.length === 0) return null;
-
-  const first = targets[0];
-  if (t < first.startSec - CURSOR_TRAVEL_SEC - CURSOR_FADE_SEC) return null;
-
-  // `prev` is the last target already reached by time t (or `first`, as a
-  // resting position before it's technically been "reached"); `next` is the
-  // upcoming target we may currently be traveling toward.
-  let prev = first;
-  let next: CursorTarget | null = null;
-  for (const target of targets) {
-    if (target.startSec <= t) {
-      prev = target;
-    } else {
-      next = target;
-      break;
-    }
-  }
-
-  let x = prev.x;
-  let y = prev.y;
-  if (next) {
-    const travelStart = Math.max(prev.startSec, next.startSec - CURSOR_TRAVEL_SEC);
-    if (t >= travelStart) {
-      const progress = Math.min(1, (t - travelStart) / Math.max(0.001, next.startSec - travelStart));
-      const eased = easeInOutCubic(progress);
-      x = lerp(prev.x, next.x, eased);
-      y = lerp(prev.y, next.y, eased);
-    }
-  }
-
-  const opacity = interpolate(
-    t,
-    [first.startSec - CURSOR_TRAVEL_SEC - CURSOR_FADE_SEC, first.startSec - CURSOR_TRAVEL_SEC],
-    [0, 1],
-    { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+  const cursorAt = useMemo(
+    () => planCursor(targets, camera, { width: pageWidth, height: pageHeight }),
+    [targets, camera, pageWidth, pageHeight]
   );
+  const cursor = cursorAt(t);
+  if (!cursor) return null;
+  const { x, y, opacity, used } = cursor;
 
-  const sinceClick = t - prev.startSec;
-  const showRipple = prev.isClick && sinceClick >= 0 && sinceClick < CLICK_RIPPLE_SEC;
+  const sinceClick = used?.isClick ? t - used.startSec : Infinity;
+  const showRipple = sinceClick < CLICK_RIPPLE_SEC;
   // Second ring trails the first slightly, so the pulse reads as an
   // outward-radiating beacon rather than one flat expanding circle.
   const RING_2_DELAY_SEC = 0.12;
@@ -353,8 +377,11 @@ const CursorOverlay: React.FC<{
     : 0;
   const coreProgress = showRipple ? Math.min(1, sinceClick / (CLICK_RIPPLE_SEC * 0.4)) : 0;
 
-  const screenX = left + x * scale;
-  const screenY = top + y * scale;
+  // The pointer itself stays the same size, however far the page is enlarged.
+  const view = camera(t);
+  const zoom = pageWidth / view.width;
+  const screenX = left + (x - view.x) * scale * zoom;
+  const screenY = top + (y - view.y) * scale * zoom;
 
   // Warm accent so the beacon reads clearly against both light and dark
   // captured UIs, distinct from the cursor's own neutral white/black.
