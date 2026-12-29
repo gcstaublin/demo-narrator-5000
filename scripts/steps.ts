@@ -22,6 +22,9 @@ export type Step = {
   required?: boolean;
   // What must appear on screen once the step has worked.
   expect?: string;
+  // What the camera does when meta.zoom is on: false to ignore this step, or a
+  // selector to zoom in on instead of the step's own target.
+  zoom?: false | string;
   // Whether the step sends, buys or deletes something. Only check.ts uses it.
   makesChanges?: boolean;
 };
@@ -236,4 +239,28 @@ export async function confirmExpected(page: Page, step: Step) {
     `${step.id}: the step ran, but what it should lead to never appeared: ${step.expect} ` +
       (count > 1 ? `(matches ${count} things, needs exactly 1)` : count === 1 ? "(on the page, but hidden)" : "(not on the page)")
   );
+}
+
+// How long a step's `zoom` target gets to appear.
+const ZOOM_TARGET_TIMEOUT_MS = 5000;
+
+/**
+ * Where a step's `zoom` target is on screen, once the step is done. The camera
+ * is only decoration, so one that can't be found is a warning, not a failure.
+ */
+export async function findZoomTarget(page: Page, step: Step, onWarning: (message: string) => void) {
+  const target = page.locator(step.zoom as string);
+  let problem = "it isn't on screen";
+  try {
+    await target.waitFor({ timeout: ZOOM_TARGET_TIMEOUT_MS });
+    const box = await target.boundingBox();
+    const view = page.viewportSize()!;
+    if (box && box.x < view.width && box.y < view.height && box.x + box.width > 0 && box.y + box.height > 0) {
+      return box;
+    }
+  } catch (err) {
+    if ((err as Error).name !== "TimeoutError") problem = String((err as Error).message).split("\n")[0];
+  }
+  onWarning(`${step.id}: can't zoom in on ${step.zoom}: ${problem}.`);
+  return null;
 }

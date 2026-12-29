@@ -16,8 +16,9 @@ import path from "node:path";
 import { demoPaths } from "./demo-paths";
 import { fragileReason, listPage } from "./page-listing";
 import { type Config, loadConfig, loginCommand, openSession, requireSavedLogin } from "./session";
-import { type Step, confirmExpected, performStep } from "./steps";
+import { type Step, confirmExpected, findZoomTarget, performStep } from "./steps";
 import { typingDurationMs } from "./typing";
+import { stepZoomProblem, zoomLevel } from "./zoom";
 
 // Which fields each action can't do without.
 const REQUIRED_FIELDS: Record<string, string[]> = {
@@ -26,7 +27,7 @@ const REQUIRED_FIELDS: Record<string, string[]> = {
 };
 const KNOWN_FIELDS = [
   "id", "action", "path", "selector", "value", "ms", "timeoutMs", "amount", "x", "y",
-  "narration", "postDelayMs", "required", "expect", "makesChanges",
+  "narration", "postDelayMs", "required", "expect", "makesChanges", "zoom",
 ];
 // Button names that usually mean something real happens. Only a backstop for a
 // step that should have been marked: the marking is what counts.
@@ -59,6 +60,8 @@ function problemsIn(steps: any): string[] {
     if ("makesChanges" in step && typeof step.makesChanges !== "boolean") {
       problems.push(`${name}: "makesChanges" must be true or false`);
     }
+    const zoomProblem = stepZoomProblem(step.zoom);
+    if (zoomProblem) problems.push(`${name}: ${zoomProblem}`);
   });
   if (steps[0].action !== "goto") problems.push("the first step must be a goto, to open the site");
   return problems;
@@ -154,6 +157,11 @@ async function main() {
 
   const problems = problemsIn(data.steps);
   const steps: Step[] = data.steps;
+  try {
+    zoomLevel(meta.zoom);
+  } catch (err) {
+    problems.push((err as Error).message);
+  }
   for (const id of allowed) {
     if (!steps?.some?.((s) => s.id === id)) problems.push(`--allow names "${id}", which isn't a step`);
   }
@@ -214,7 +222,7 @@ async function main() {
         if (showing) throw new Error(`its "expect" is already on screen beforehand, so it can't prove anything: ${step.expect}`);
       }
       await requirePermission(page, step, allowed);
-      for (const selector of [step.selector, step.expect]) {
+      for (const selector of [step.selector, step.expect, step.zoom || undefined]) {
         const reason = selector && fragileReason(selector);
         if (reason) warn(`${selector} ${reason}, so it may break when the site changes`);
       }
@@ -230,6 +238,7 @@ async function main() {
         onWarning: (message) => warn(message.replace(`${step.id}: `, "")),
       });
       await confirmExpected(page, step);
+      if (step.zoom) await findZoomTarget(page, step, (message) => warn(message.replace(`${step.id}: `, "")));
       // The pause the recording makes after a step without narration, which is
       // the soonest it could go on.
       const budgetMs = typingMs + (step.postDelayMs ?? DEFAULT_GAP_MS);

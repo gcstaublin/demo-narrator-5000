@@ -62,6 +62,12 @@ with, and it often settles the rest.
    - **Custom** — ask what they want changed (padding amount, corner
      rounding, shadow on/off, background color/gradient/image path) and
      set those fields directly rather than forcing them into a preset.
+
+   Also ask whether the camera should **zoom in gently** on each click and
+   field (`meta.zoom`: `"gentle"`) or stay on the whole page (the default).
+   Turning it off or changing the amount after watching only takes
+   `npm run render`; turning it on is best recorded again, since the recording
+   leaves time for the camera to move.
 7. **Intro/outro title cards.** Optional cards shown before/after the demo
    (`meta.introTitle`/`introSubtitle`, `meta.outroTitle`/`outroSubtitle`,
    each ~3s by default via `meta.introDurationSec`/`outroDurationSec`), plus
@@ -80,7 +86,7 @@ with, and it often settles the rest.
 All seven map directly onto fields the tool already supports per-demo
 (`meta.viewport`, `meta.voice`, `meta.musicPath`/`musicVolume`,
 `meta.captions`,
-`meta.padding`/`cornerRadius`/`shadow`/`background`,
+`meta.padding`/`cornerRadius`/`shadow`/`background`/`zoom`,
 `meta.introTitle`/`introSubtitle`/`outroTitle`/`outroSubtitle`/`logoPath`,
 and the step list itself) — see README.md's "Per-demo config (meta)"
 section. The gap to avoid is conversational, not technical: the tool has

@@ -140,6 +140,17 @@ export function writeNumberedFootage(file: string, size: { width: number; height
   ]);
 }
 
+/** Writes footage of plain pages, each a colour with a border of another (60 px unless given), shown for some seconds. */
+export function writePages(file: string, size: { width: number; height: number }, fps: number, pages: [color: string, border: string, seconds: number, thickness?: number][]) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const inputs = pages.flatMap(([color, , seconds]) => [
+    "-f", "lavfi", "-i", `color=${color}:s=${size.width}x${size.height}:r=${fps}:d=${seconds}`,
+  ]);
+  const borders = pages.map(([, border, , thickness = 60], i) => `[${i}:v]drawbox=color=${border}:t=${thickness}[p${i}];`).join("");
+  const joined = `${pages.map((_, i) => `[p${i}]`).join("")}concat=n=${pages.length}:v=1`;
+  execFileSync("ffmpeg", ["-v", "error", ...inputs, "-filter_complex", borders + joined, "-b:v", "4M", file]);
+}
+
 function ffmpeg(args: string[]): Buffer {
   return execFileSync("ffmpeg", ["-v", "error", ...args, "-"], { maxBuffer: 1e9 });
 }
