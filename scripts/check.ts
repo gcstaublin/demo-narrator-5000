@@ -14,6 +14,7 @@ import type { Page } from "playwright";
 import fs from "node:fs";
 import path from "node:path";
 import { demoPaths } from "./demo-paths";
+import { Observer } from "./observe";
 import { fragileReason, listPage } from "./page-listing";
 import { type Config, loadConfig, loginCommand, openSession, requireSavedLogin } from "./session";
 import { type Step, confirmExpected, findZoomTarget, performStep } from "./steps";
@@ -27,7 +28,7 @@ const REQUIRED_FIELDS: Record<string, string[]> = {
 };
 const KNOWN_FIELDS = [
   "id", "action", "path", "selector", "value", "ms", "timeoutMs", "amount", "x", "y",
-  "narration", "postDelayMs", "required", "expect", "makesChanges", "zoom",
+  "narration", "postDelayMs", "required", "expect", "makesChanges", "zoom", "cameraPause",
 ];
 // Button names that usually mean something real happens. Only a backstop for a
 // step that should have been marked: the marking is what counts.
@@ -62,6 +63,7 @@ function problemsIn(steps: any): string[] {
     }
     const zoomProblem = stepZoomProblem(step.zoom);
     if (zoomProblem) problems.push(`${name}: ${zoomProblem}`);
+    if ("cameraPause" in step && step.cameraPause !== false) problems.push(`${name}: "cameraPause" can only be false`);
   });
   if (steps[0].action !== "goto") problems.push("the first step must be a goto, to open the site");
   return problems;
@@ -157,8 +159,9 @@ async function main() {
 
   const problems = problemsIn(data.steps);
   const steps: Step[] = data.steps;
+  let zoom = 1;
   try {
-    zoomLevel(meta.zoom);
+    zoom = zoomLevel(meta.zoom);
   } catch (err) {
     problems.push((err as Error).message);
   }
@@ -211,6 +214,7 @@ async function main() {
   const signInAgain = `Sign in again with:\n  ${loginCommand(envName)}`;
 
   const started = Date.now();
+  const observer = new Observer(page, () => (Date.now() - started) / 1000, zoom, meta.viewport ?? config.viewport);
   let exitCode = 0;
   for (const [i, step] of steps.entries()) {
     console.log(`${i + 1}/${steps.length} ${step.id}: ${step.action} ${step.selector ?? step.path ?? ""}`);
@@ -229,12 +233,17 @@ async function main() {
 
       // Again, as the page may have moved on while the target was looked for.
       if (step.action !== "goto") assertOnTestSite(page, config);
-      const stepStarted = Date.now();
+      const t: any = {};
+      let stepStarted = Date.now();
+      // The recording's pauses for the camera, which a step has to survive.
+      if (zoom > 1) stepStarted += await observer.begin(step, t);
       const typingMs = step.action === "fill" ? typingDurationMs(step.value ?? "", 0) : 0;
       await performStep(page, step, {
         baseUrl: config.baseUrl,
         typingMs,
-        onTarget: async () => {},
+        onTarget: async () => {
+          if (zoom > 1) stepStarted += await observer.target(step, t);
+        },
         onWarning: (message) => warn(message.replace(`${step.id}: `, "")),
       });
       await confirmExpected(page, step);
@@ -243,6 +252,7 @@ async function main() {
       // the soonest it could go on.
       const budgetMs = typingMs + (step.postDelayMs ?? DEFAULT_GAP_MS);
       await page.waitForTimeout(Math.max(0, budgetMs - (Date.now() - stepStarted)));
+      if (zoom > 1) observer.end(step, t);
       assertOnTestSite(page, config);
       if (step.action === "waitFor") {
         const count = await page.locator(step.selector!).count();
@@ -266,6 +276,12 @@ async function main() {
       } else {
         exitCode = 1;
         console.error(`\nFAILED at ${step.id}: ${safeMessage(err, step).replace(`${step.id}: `, "")}`);
+        if (zoom > 1 && observer.cameraMs > 0) {
+          console.error(
+            `The recording waits ${(observer.cameraMs / 1000).toFixed(1)}s before this step so the camera can move. If that's too long ` +
+              `for something that's only there briefly, set "cameraPause": false on the step.`
+          );
+        }
         if (!provenSignedIn) {
           await settle(page);
           const showing = await showsLoginPage(page);

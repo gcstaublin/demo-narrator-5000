@@ -5,10 +5,9 @@
  * Usage:
  *   npm run capture -- steps/example-flow.json --env staging
  */
-import type { Page } from "playwright";
 import fs from "node:fs";
-import { pauseForCamera } from "../remotion/src/camera";
 import { demoPaths } from "./demo-paths";
+import { Observer } from "./observe";
 import { loadConfig, openSession, requireSavedLogin } from "./session";
 import { type Step, confirmExpected, findZoomTarget, performStep } from "./steps";
 import { findFlash, flash } from "./sync-mark";
@@ -32,71 +31,6 @@ const data = JSON.parse(fs.readFileSync(stepFile, "utf-8"));
 const envName = args.includes("--env")
   ? args[args.indexOf("--env") + 1]
   : data.meta?.env ?? "staging";
-
-// Upper bound on scrolling a target into view purely to measure it.
-const CURSOR_SCROLL_TIMEOUT_MS = 1000;
-// Pause between scrolling to a click's target and clicking it, so that the
-// two can be told apart in the footage (see new-views.ts), and by viewers.
-const AFTER_SCROLL_MS = 250;
-
-// Which page an address is, leaving out what only filters or scrolls it.
-function pageOf(address: string): string {
-  const { origin, pathname, hash } = new URL(address);
-  return origin + pathname + (/^#[/!]/.test(hash) ? hash : "");
-}
-
-// Records where (viewport coordinates) and when (seconds into the recording)
-// the synthetic cursor should land for a step. Call it right before the real
-// action, except for hover (see there). Returns how long it paused. The target is scrolled into view
-// first: Playwright's actions do that themselves, so a position measured
-// before it would be off-screen for anything below the fold.
-async function recordCursorTarget(
-  page: Page,
-  step: Step,
-  t: any,
-  captureStart: number,
-  pauseFor: (target: any) => number
-): Promise<number> {
-  let pausedMs = 0;
-  const target = page.locator(step.selector!);
-  if (step.action === "click") {
-    // A trial run scrolls and waits until the target can really be acted on
-    // (e.g. a button that is still disabled) without acting, so the ripple
-    // doesn't play before the click. If it times out, so would the action.
-    const before = await target.boundingBox();
-    await target.click({ trial: true });
-    const after = await target.boundingBox();
-    if (before && after && Math.hypot(after.x - before.x, after.y - before.y) > 1) {
-      await page.waitForTimeout(AFTER_SCROLL_MS);
-      pausedMs = AFTER_SCROLL_MS;
-    }
-  } else if (step.action !== "hover") {
-    // fill/select have no trial mode. scrollIntoViewIfNeeded also waits for
-    // the target to stop moving, which they don't need, so an element that
-    // never settles must not fail the capture here.
-    await target.waitFor();
-    await target
-      .scrollIntoViewIfNeeded({ timeout: CURSOR_SCROLL_TIMEOUT_MS })
-      .catch(() => {});
-  }
-  const box = await target.boundingBox();
-  if (!box || !t) return pausedMs;
-  t.cursorX = Math.round(box.x + box.width / 2);
-  t.cursorY = Math.round(box.y + box.height / 2);
-  // How big it is, for framing it when meta.zoom is on.
-  t.cursorWidth = Math.round(box.width);
-  t.cursorHeight = Math.round(box.height);
-  t.cursorAction = step.action;
-  t.cursorSec = (Date.now() - captureStart) / 1000;
-  // Not for hover, which has already happened.
-  const cameraMs = step.action === "hover" ? 0 : pauseFor(t) * 1000;
-  if (cameraMs > 0) {
-    await page.waitForTimeout(cameraMs);
-    t.cursorSec = (Date.now() - captureStart) / 1000;
-    pausedMs += cameraMs;
-  }
-  return pausedMs;
-}
 
 async function main() {
   const config = loadConfig(envName);
@@ -166,37 +100,26 @@ async function main() {
   // Root.tsx can size the composition to what actually happened instead of
   // silently truncating to the planned narration length.
 
-  // Gives the camera zoom time to get from one target to the next.
-  const stepsSoFar: any[] = [];
-  const pauseFor = (step: Step) => (target: any) =>
-    step.zoom === undefined ? pauseForCamera(stepsSoFar, target, zoom, viewport) : 0;
+  const observer = new Observer(page, () => (Date.now() - captureStart) / 1000, zoom, viewport);
 
   for (const step of steps) {
     console.log(`Executing ${step.id}: ${step.action}`);
     let actionStart = Date.now();
-    const t = timingById.get(step.id) as any;
-    if (t) {
-      // When this step really began, as opposed to tts.ts's planned startSec.
-      // The composite places narration and captions by this, so a slow page
-      // delays them along with the footage instead of leaving them behind.
-      t.actualStartSec = (actionStart - captureStart) / 1000;
-      // Drop observations left over from an earlier capture of this timing.
-      delete t.cursorX;
-      delete t.cursorY;
-      delete t.cursorWidth;
-      delete t.cursorHeight;
-      delete t.cursorAction;
-      delete t.cursorSec;
-      delete t.pageChanged;
-      delete t.endSec;
-      delete t.zoomSelector;
-      delete t.zoomBox;
-      delete t.zoomSec;
-    }
+    const t: any = timingById.get(step.id) ?? {};
+    // actualStartSec is when this step really began, as opposed to tts.ts's
+    // planned startSec. The composite places narration and captions by it, so a
+    // slow page delays them along with the footage instead of leaving them
+    // behind. A step counts as starting after any pause made for the camera or
+    // a scroll, so that its narration still begins with its click, and gets its
+    // full time.
+    const startAfter = (pausedMs: number) => {
+      actionStart += pausedMs;
+      t.actualStartSec += pausedMs / 1000;
+    };
+    startAfter(await observer.begin(step, t));
 
-    const urlBefore = page.url();
     const narrationDurationMs =
-      t && typeof t.durationSec === "number" ? t.durationSec * 1000 : 1200;
+      typeof t.durationSec === "number" ? t.durationSec * 1000 : 1200;
     const typingMs =
       step.action === "fill" ? typingDurationMs(step.value ?? "", narrationDurationMs) : 0;
 
@@ -209,11 +132,7 @@ async function main() {
       baseUrl: config.baseUrl,
       typingMs,
       onTarget: async () => {
-        // The step counts as starting after any pause, so that its narration
-        // still begins with its click, and gets its full time.
-        const pausedMs = await recordCursorTarget(page, step, t, captureStart, pauseFor(step));
-        actionStart += pausedMs;
-        if (t) t.actualStartSec += pausedMs / 1000;
+        startAfter(await observer.target(step, t));
       },
       onWarning: (message) => console.warn(message),
     });
@@ -221,7 +140,7 @@ async function main() {
 
     // Measured even if meta.zoom is off, so turning it on later only takes a
     // new render.
-    if (typeof step.zoom === "string" && t) {
+    if (typeof step.zoom === "string") {
       t.zoomSelector = step.zoom;
       const box = await findZoomTarget(page, step, (message) => console.warn(message));
       if (box) {
@@ -251,12 +170,7 @@ async function main() {
       );
     }
     await page.waitForTimeout(remainingMs);
-    // Checked last, to give the new page the whole step to open.
-    if (t) {
-      if (step.action === "goto" || pageOf(page.url()) !== pageOf(urlBefore)) t.pageChanged = true;
-      t.endSec = (Date.now() - captureStart) / 1000;
-      stepsSoFar.push(step.zoom === false ? { ...t, zoom: false } : t);
-    }
+    observer.end(step, t);
   }
 
   await context.close();
@@ -266,8 +180,8 @@ async function main() {
 
   const recorded = await page.video()?.path();
   if (!recorded) throw new Error("No recording produced.");
-  const footageStartSec = findFlash(recorded);
-  if (footageStartSec === null) {
+  const footageStart = findFlash(recorded);
+  if (!footageStart.exact) {
     console.warn("The start of the recording couldn't be found, so sound and picture may be slightly out of step.");
   }
 
@@ -278,7 +192,7 @@ async function main() {
   fs.writeFileSync(
     timingPath,
     JSON.stringify(
-      { ...(timing ?? { totalDurationSec: 0, steps: [] }), viewport, actualDurationSec, footageStartSec: footageStartSec ?? 0 },
+      { ...(timing ?? { totalDurationSec: 0, steps: [] }), viewport, actualDurationSec, footageStartSec: footageStart.sec },
       null,
       2
     )

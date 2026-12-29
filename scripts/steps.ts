@@ -25,6 +25,9 @@ export type Step = {
   // What the camera does when meta.zoom is on: false to ignore this step, or a
   // selector to zoom in on instead of the step's own target.
   zoom?: false | string;
+  // false if this step can't wait for the camera, as with a button that's only
+  // there briefly.
+  cameraPause?: false;
   // Whether the step sends, buys or deletes something. Only check.ts uses it.
   makesChanges?: boolean;
 };

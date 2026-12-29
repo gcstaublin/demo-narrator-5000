@@ -42,6 +42,21 @@ export async function startServer(delayMs: number, page = "page.html") {
   };
 }
 
+/** Serves small pages written in the test itself, by path. */
+export async function startSite(pages: Record<string, string>) {
+  const server = http.createServer((req, res) => {
+    res.setHeader("content-type", "text/html").end(pages[req.url ?? ""] ?? "");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
 /**
  * A throwaway copy of the pipeline, so tests never touch the repo's own
  * output/, config/ or steps/.
@@ -149,6 +164,11 @@ export function writePages(file: string, size: { width: number; height: number }
   const borders = pages.map(([, border, , thickness = 60], i) => `[${i}:v]drawbox=color=${border}:t=${thickness}[p${i}];`).join("");
   const joined = `${pages.map((_, i) => `[p${i}]`).join("")}concat=n=${pages.length}:v=1`;
   execFileSync("ffmpeg", ["-v", "error", ...inputs, "-filter_complex", borders + joined, "-b:v", "4M", file]);
+}
+
+/** Writes a copy of some footage without its first `sec` seconds, as prepare-assets.sh does. */
+export function trimStart(from: string, sec: number, to: string) {
+  execFileSync("ffmpeg", ["-v", "error", "-i", from, "-ss", String(sec), to]);
 }
 
 function ffmpeg(args: string[]): Buffer {

@@ -80,7 +80,9 @@ The check also stops at unmarked buttons with names like "Submit". Mark those
 default the camera goes to whatever each step clicks or types into. Set a
 step's `zoom` to a selector when the interesting part is elsewhere, like a
 message that appears afterwards, or to `false` when the viewer needs the whole
-page.
+page. The check makes the same pauses for the camera as the recording. If it says
+one is too long for something that's only there briefly, set `cameraPause` to
+`false` on that step.
 
 **Form values.** Use made-up names, addresses, zip codes and `@example.com`
 emails, never the user's own details.

@@ -10,10 +10,11 @@ export type Size = { width: number; height: number };
 /**
  * Something to look at. The camera is on it from arriveSec to leaveSec, or to
  * minLeaveSec if it's needed elsewhere. `page` counts the pages shown so far.
+ * Without a box, it's a moment that has to be seen on the full page.
  */
-type Shot = { arriveSec: number; minLeaveSec: number; leaveSec: number; box: Rect; page: number; isField: boolean };
+type Shot = { arriveSec: number; minLeaveSec: number; leaveSec: number; box: Rect | null; page: number; isField: boolean };
 /** Shots that share one unmoving view. */
-type Group = Shot & { lastArriveSec: number; view: Rect; out?: { startSec: number; endSec: number } };
+type Group = Shot & { box: Rect; lastArriveSec: number; view: Rect; out?: { startSec: number; endSec: number } };
 type Move = { startSec: number; endSec: number; from: Rect; to: Rect };
 
 // All tuned by feel. How long the camera takes to get anywhere.
@@ -92,16 +93,22 @@ function shotsFor(steps: any[], endSec: number): { shots: Shot[]; pageStarts: nu
     // once the step is done, on the page it led to.
     const oldPage = pageStarts.length - 1;
     if (typeof s.newViewSec === "number") pageStarts.push(s.newViewSec);
-    if (s.zoom === false) return;
     // Without any pause capture.ts made for the camera before the next step.
     const stepEndSec = s.endSec ?? steps[i + 1]?.actualStartSec ?? endSec;
+    const actSec = s.cursorSec ?? s.actualStartSec ?? s.startSec;
+    if ((s.zoom === false && !(s.pageChanged && typeof s.cursorX !== "number")) || s.zoomBox) {
+      // The step itself is seen on the full page.
+      const doneSec = s.zoomBox || s.cursorAction === "click" ? actSec + MIN_HOLD_SEC : Math.max(actSec + MIN_HOLD_SEC, stepEndSec);
+      shots.push({ arriveSec: actSec, minLeaveSec: doneSec, leaveSec: doneSec, box: null, page: oldPage, isField: false });
+    }
+    if (s.zoom === false) return;
     if (s.zoomBox) {
       // Can't be anticipated: it may only have appeared at this moment.
-      const arriveSec = s.zoomSec + TRAVEL_SEC;
+      const arriveSec = Math.max(s.zoomSec, actSec + MIN_HOLD_SEC) + TRAVEL_SEC;
       const leaveSec = Math.max(arriveSec + CLICK_HOLD_SEC, stepEndSec);
       shots.push({ arriveSec, minLeaveSec: leaveSec, leaveSec, box: s.zoomBox, page: pageStarts.length - 1, isField: false });
     } else if (typeof s.cursorX === "number" && typeof s.cursorY === "number") {
-      const arriveSec = s.cursorSec ?? s.actualStartSec ?? s.startSec;
+      const arriveSec = actSec;
       const isClick = s.cursorAction === "click";
       const minLeaveSec = isClick ? arriveSec + MIN_HOLD_SEC : Math.max(arriveSec + MIN_HOLD_SEC, stepEndSec);
       // Absent from recordings made before these were measured.
@@ -123,7 +130,7 @@ function shotsFor(steps: any[], endSec: number): { shots: Shot[]; pageStarts: nu
       .map((shot) => ({
         ...shot,
         // The first page is empty until something loads, so has no first look.
-        arriveSec: shot.page ? Math.max(shot.arriveSec, pageStarts[shot.page] + FIRST_LOOK_SEC + TRAVEL_SEC) : shot.arriveSec,
+        arriveSec: shot.page && shot.box ? Math.max(shot.arriveSec, pageStarts[shot.page] + FIRST_LOOK_SEC + TRAVEL_SEC) : shot.arriveSec,
         leaveSec: Math.min(shot.leaveSec, pageStarts[shot.page + 1] ?? Infinity),
       }))
       // Not worth going to if the first look leaves too little time for it.
@@ -137,22 +144,32 @@ const isTooSoon = (group: Group, shot: Shot) => shot.arriveSec - group.lastArriv
 
 /** Whether the camera can stay where it is for `shot` instead of pulling back first. */
 function sharesView(group: Group, shot: Shot, level: number, size: Size): boolean {
-  if (shot.arriveSec - group.leaveSec >= 2 * TRAVEL_SEC + WORTHWHILE_FULL_VIEW_SEC) return false;
+  if (!shot.box || shot.arriveSec - group.leaveSec >= 2 * TRAVEL_SEC + WORTHWHILE_FULL_VIEW_SEC) return false;
   if (contains(group.view, shot.box)) return true;
   const together = frameOn(union(group.box, shot.box), level, size);
   return group.isField && shot.isField && size.width / together.width >= Math.min(level, MIN_FORM_ZOOM);
 }
 
-/** Sorts shots into views, leaving out those there's no time to get to. */
+const isFull = (view: Rect, size: Size) => view.width > size.width - 0.01;
+
+/** Sorts shots into views. Those there's no time to get to are given the full page. */
 function groupShots(shots: Shot[], level: number, size: Size): Group[] {
+  const full: Rect = { x: 0, y: 0, ...size };
   const groups: Group[] = [];
   for (const shot of shots) {
+    const box = shot.box ?? full;
+    const own: Group = { ...shot, box, lastArriveSec: shot.arriveSec, view: frameOn(box, level, size) };
     const group = groups.at(-1);
     if (!group || group.page !== shot.page) {
-      groups.push({ ...shot, lastArriveSec: shot.arriveSec, view: frameOn(shot.box, level, size) });
-    } else if (!group.out && (isTooSoon(group, shot) || sharesView(group, shot, level, size))) {
-      if (!contains(group.view, shot.box) || (group.isField && shot.isField)) {
-        group.box = union(group.box, shot.box);
+      groups.push(own);
+      continue;
+    }
+    const wasFull = isFull(group.view, size);
+    if (wasFull && !isFull(own.view, size) && group.minLeaveSec <= shot.arriveSec - TRAVEL_SEC) {
+      groups.push(own);
+    } else if (wasFull || isTooSoon(group, shot) || sharesView(group, shot, level, size)) {
+      if (!contains(group.view, box) || (group.isField && shot.isField)) {
+        group.box = union(group.box, box);
         group.view = frameOn(group.box, level, size);
       }
       group.lastArriveSec = shot.arriveSec;
@@ -160,13 +177,14 @@ function groupShots(shots: Shot[], level: number, size: Size): Group[] {
       group.leaveSec = Math.max(group.leaveSec, shot.leaveSec);
     } else {
       const latestLeaveSec = shot.arriveSec - 2 * TRAVEL_SEC - MIN_FULL_VIEW_SEC;
-      if (group.out ? group.out.endSec <= shot.arriveSec - TRAVEL_SEC - MIN_FULL_VIEW_SEC : group.minLeaveSec <= latestLeaveSec) {
-        if (!group.out) group.leaveSec = Math.min(group.leaveSec, latestLeaveSec);
-        groups.push({ ...shot, lastArriveSec: shot.arriveSec, view: frameOn(shot.box, level, size) });
-      } else if (!group.out) {
-        // Only time to pull back, so this one is seen on the full page.
+      if (!isFull(own.view, size) && group.minLeaveSec <= latestLeaveSec) {
+        group.leaveSec = Math.min(group.leaveSec, latestLeaveSec);
+        groups.push(own);
+      } else {
+        // Pulls back in time for this one, which is seen on the full page.
         const startSec = Math.max(group.lastArriveSec + SETTLE_SEC, Math.min(group.leaveSec, shot.arriveSec - TRAVEL_SEC));
-        group.out = { startSec, endSec: Math.max(shot.arriveSec, startSec + HURRIED_TRAVEL_SEC) };
+        group.out = { startSec, endSec: Math.max(Math.min(shot.arriveSec, startSec + TRAVEL_SEC), startSec + HURRIED_TRAVEL_SEC) };
+        groups.push({ ...own, box: full, view: full, minLeaveSec: Math.max(shot.minLeaveSec, group.out.endSec + MIN_FULL_VIEW_SEC) });
       }
     }
   }
@@ -182,17 +200,22 @@ export function pauseForCamera(steps: any[], next: any, level: number, size: Siz
   if (level <= 1) return 0;
   // When pages appeared isn't known yet, but only their order matters here.
   const soFar = steps.map((s) => (s.pageChanged ? { ...s, newViewSec: s.cursorSec ?? s.actualStartSec } : s));
-  const last = groupShots(shotsFor(soFar, next.cursorSec).shots, level, size).at(-1);
-  const { shots, pageStarts } = shotsFor([...soFar, next], next.cursorSec);
-  const shot = shots.find((s) => s.arriveSec === next.cursorSec && s.page === pageStarts.length - 1);
-  if (!last || !shot || last.page !== shot.page || last.out || sharesView(last, shot, level, size)) return 0;
-  return Math.max(0, last.minLeaveSec + 2 * TRAVEL_SEC + MIN_FULL_VIEW_SEC + PAUSE_MARGIN_SEC - shot.arriveSec);
+  const nowSec = next.cursorSec ?? next.actualStartSec;
+  const last = groupShots(shotsFor(soFar, nowSec).shots, level, size).at(-1);
+  const { shots, pageStarts } = shotsFor([...soFar, next], nowSec);
+  const shot = shots.find((s) => s.arriveSec === nowSec && s.page === pageStarts.length - 1);
+  if (!last || !shot || last.page !== shot.page || sharesView(last, shot, level, size)) return 0;
+  const isOut = isFull(last.view, size);
+  const staysOut = !shot.box || isFull(frameOn(shot.box, level, size), size);
+  if (isOut && staysOut) return 0;
+  const travelSec = isOut || staysOut ? TRAVEL_SEC : 2 * TRAVEL_SEC + MIN_FULL_VIEW_SEC;
+  return Math.max(0, last.minLeaveSec + travelSec + PAUSE_MARGIN_SEC - nowSec);
 }
 
 /**
  * The view over time for a recording of `size` lasting `endSec`. `steps` are
- * timing.json's; one with `zoom: false` is ignored. `level` is how far to zoom
- * in at most, where 1 means not at all.
+ * timing.json's; one with `zoom: false` is seen on the full page. `level` is
+ * how far to zoom in at most, where 1 means not at all.
  */
 export function planCamera(steps: any[], level: number, size: Size, endSec: number): (sec: number) => Rect {
   const full: Rect = { x: 0, y: 0, ...size };

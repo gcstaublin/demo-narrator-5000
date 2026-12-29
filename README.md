@@ -181,7 +181,7 @@ still runs, it just doesn't get a caption or narration-length dwell time).
 `postDelayMs` adds extra dwell time after the action, on top of whatever the
 narration clip's length already provides.
 
-Three more settings work on any step:
+Four more settings work on any step:
 
 - `expect`: a selector for something that must appear once the step has
   worked, such as an order confirmation. If it doesn't appear within 10
@@ -190,9 +190,12 @@ Three more settings work on any step:
 - `makesChanges`: `true` if the step sends, buys or deletes something. The
   [rehearsal](#rehearsing) won't do it without permission. The recording
   always does it.
-- `zoom`: what the camera does here when `meta.zoom` is on. `false` leaves the
-  step out. A selector zooms in on that instead of the step's own target, once
+- `zoom`: what the camera does here when `meta.zoom` is on. `false` shows the
+  step on the full page. A selector zooms in on that instead of the step's own target, once
   the step is done, such as a message that appears after a click.
+- `cameraPause`: `false` if this step can't wait for the camera, because what it
+  uses is only there briefly, like Undo in a pop-up message. The camera may then
+  not get there in time.
 
 | action   | fields                          | does |
 |----------|----------------------------------|------|
@@ -367,6 +370,7 @@ the run as `failed-test-video`.
 - `scripts/capture.ts` — Playwright runner, paced to narration timing.
 - `scripts/music.ts` — how loud the music plays, given the track and narration; `scripts/music-volume.ts` runs it for `npm run render`.
 - `scripts/sync-mark.ts` — lines the recording up with the clock, using a flash that's trimmed off again.
+- `scripts/observe.ts` — notes where and when each step acts, for the cursor and camera, and pauses for them; shared by the recording and the rehearsal.
 - `scripts/typing.ts` — how fast `fill` steps type.
 - `scripts/zoom.ts` — the camera zoom settings; `scripts/new-views.ts` finds new pages in the footage, and `remotion/src/camera.ts` plans the movement (and `remotion/src/cursor.ts` the cursor's).
 - `remotion/` — compositing project; imports the *real* captured video as background.

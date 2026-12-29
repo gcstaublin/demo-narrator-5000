@@ -41,22 +41,43 @@ function changes(footage: string): { fps: number; changed: number[] } {
   return { fps: frames / (seconds || 1), changed };
 }
 
+// These only watch the page, so what appears during one was brought up by the
+// step before.
+const isPassive = (s: any) => s.action === "wait" || s.action === "waitFor";
+
 /** When (seconds into the video, without its intro) each step that led to a new page shows it, by step id. */
 export function findNewViews(steps: any[], footage: string): Record<string, number> {
   const { fps, changed } = changes(footage);
   const found: Record<string, number> = {};
   steps.forEach((s, i) => {
+    if (isPassive(s)) return;
+    const rest = steps.slice(i + 1);
+    const passive = rest.slice(0, Math.max(0, rest.findIndex((r) => !isPassive(r))));
+    if (rest.every(isPassive)) passive.push(...rest);
+    const next = rest[passive.length];
+
+    const isNewPage = s.action === "goto" || [s, ...passive].some((r) => r.pageChanged);
     // The rest move things around without leaving the page.
-    if (s.action !== "goto" && s.cursorAction !== "click" && s.cursorAction !== "select") return;
-    const startSec = s.action === "goto" ? s.actualStartSec : s.cursorSec - EARLY_SEC;
-    // Slow pages may appear during the next step, but before it does anything.
-    const next = steps[i + 1];
-    const endSec = next ? Math.max(next.actualStartSec, (next.cursorSec ?? 0) - EARLY_SEC) : Infinity;
-    const enough = s.action === "goto" || s.pageChanged ? PAGE_CHANGE : VIEW_CHANGE;
+    if (!isNewPage && s.cursorAction !== "click" && s.cursorAction !== "select") return;
+    const startSec = s.action === "goto" ? s.actualStartSec : (s.cursorSec ?? s.actualStartSec) - EARLY_SEC;
+    const endSec = !next ? Infinity : actsAt(next, isNewPage);
+    const enough = isNewPage ? PAGE_CHANGE : VIEW_CHANGE;
     const frame = changed.findIndex((c, f) => f / fps >= startSec && f / fps < endSec && c >= enough);
     // Remotion shows whichever footage frame is nearest, so this one comes up
     // half a frame before its own time. The extra millisecond settles ties.
     if (frame !== -1) found[s.id] = (frame - 0.5) / fps - 0.001;
   });
   return found;
+}
+
+/**
+ * When a step first changes anything on screen. Until then a slow page may
+ * still be appearing, as the step waits for its target.
+ */
+function actsAt(s: any, isNewPage: boolean): number {
+  // Scrolling to a target can change as much of the picture as a new page.
+  if (typeof s.scrollSec === "number") return s.scrollSec;
+  // When a hover scrolled isn't known, so only wait for a page that's sure to come.
+  if (typeof s.cursorSec !== "number" || (s.cursorAction === "hover" && !isNewPage)) return s.actualStartSec;
+  return Math.max(s.actualStartSec, s.cursorSec - EARLY_SEC);
 }
