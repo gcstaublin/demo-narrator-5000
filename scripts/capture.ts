@@ -7,6 +7,7 @@
  */
 import fs from "node:fs";
 import { demoPaths } from "./demo-paths";
+import { evenViewport } from "./look";
 import { Observer } from "./observe";
 import { loadConfig, openSession, requireSavedLogin } from "./session";
 import { type Step, confirmExpected, findZoomTarget, performStep } from "./steps";
@@ -68,10 +69,14 @@ async function main() {
   // demo wants an iPhone-sized capture) more than an environment one (this
   // env is normally viewed on desktop). Falling back to config.viewport
   // keeps existing step lists working unchanged.
-  const viewport = timing?.viewport ?? config.viewport;
+  const chosen = timing?.viewport ?? config.viewport;
+  const viewport = evenViewport(chosen, data.meta?.padding);
   console.log(
     `Viewport: ${viewport.width}x${viewport.height}${timing?.viewport ? "" : " (from config — set meta.viewport in the step list to override)"}`
   );
+  if (viewport.height !== chosen.height) {
+    console.log(`(${chosen.height} high was asked for; this height leaves even padding on every side)`);
+  }
 
   requireSavedLogin(config, envName);
 

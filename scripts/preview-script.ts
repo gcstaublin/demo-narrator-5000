@@ -9,6 +9,7 @@
  * substitute for the timing.json that npm run tts produces.
  */
 import fs from "node:fs";
+import { evenViewport, resolveLook } from "./look";
 import { musicGapDb } from "./music";
 import { DEFAULT_VOICE, voiceProblem } from "./speech";
 import { typingDurationMs } from "./typing";
@@ -49,6 +50,14 @@ console.log(
       ? "none"
       : `${meta.musicPath ?? "auto-detect from assets/"}, ${musicGapDb(meta.musicVolume)} dB below the narration`
   }  |  zoom: ${zoomLevel(meta.zoom) > 1 ? `up to ${zoomLevel(meta.zoom)}x` : "off"}`
+);
+const look = resolveLook(meta);
+const named = (value: unknown, fallback: string) => value ?? `${fallback} (default)`;
+const size = meta.viewport && evenViewport(meta.viewport, meta.padding);
+console.log(
+  `background: ${named(meta.background, "dark")}  |  padding: ${named(meta.padding, "standard")}, ${look.padding}px  |  ` +
+    `corners: ${named(meta.cornerRadius, "standard")}  |  shadow: ${look.shadow}` +
+    (size ? `  |  records at: ${size.width}x${size.height}` : "")
 );
 const problem = voiceProblem(meta.voice ?? DEFAULT_VOICE);
 if (problem) console.log(`Warning: ${problem}`);

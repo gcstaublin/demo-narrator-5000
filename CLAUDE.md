@@ -47,21 +47,29 @@ with, and it often settles the rest.
 5. **Captions.** Burned-in on-screen captions, on or off (`meta.captions`).
    Default is `false` if the user doesn't care — but ask, don't silently
    default. They sit in the margin below the footage, so if the user wants
-   captions with the tight framing below, tell them each caption will overlap
+   captions with full-bleed padding, tell them each caption will overlap
    the footage's bottom edge.
-6. **Framing/presentation.** How much space and styling around the
-   browser footage (`meta.padding`, `meta.cornerRadius`, `meta.shadow`,
-   `meta.background`). Describe this visually, not as field names — offer
-   named presets rather than asking for pixel values:
-   - **Standard (default)** — comfortable inset with rounded corners and a
-     drop shadow, dark gradient background (`padding: 96`,
-     `cornerRadius: 12`, `shadow: true`).
-   - **Full-bleed / tight** — footage fills nearly the whole frame, square
-     corners, no shadow (`padding: 32`, `cornerRadius: 0`, `shadow:
-     false`).
-   - **Custom** — ask what they want changed (padding amount, corner
-     rounding, shadow on/off, background color/gradient/image path) and
-     set those fields directly rather than forcing them into a preset.
+6. **Framing/presentation.** How the video looks around the browser footage.
+   Describe these visually, not as field names, and offer the named options.
+   They're separate choices: corners have nothing to do with padding.
+   - **Background** (`meta.background`): **dark** gradient (`"dark"`, the
+     default), **blue to purple** (`"blue-purple"`), **sunset**, orange to pink
+     (`"sunset"`), or **light** gray (`"light"`). Or their own color, gradient
+     or image.
+   - **Padding** (`meta.padding`): **standard** (`"standard"`, the default),
+     **spacious**, twice as much (`"spacious"`), or **full-bleed**, a thin
+     border (`"full-bleed"`). Or any percentage, like `"15%"`.
+   - **Corners** (`meta.cornerRadius`): **standard**, slightly rounded
+     (`"standard"`, the default), **rounded**, much softer (`"rounded"`), or
+     **square** (`"square"`).
+   - **Shadow** (`meta.shadow`): on by default; only ask if they want
+     something custom, or suggest turning it off with full-bleed.
+
+   Padding is even on all four sides for desktop and laptop sizes, because the
+   tool records a shorter page to suit it: tell the user that more padding
+   means less of the page is visible at once. Any of these can be changed after
+   watching with only `npm run render`, but after a padding change the sides
+   won't quite match until it's recorded again.
 
    Also ask whether the camera should **zoom in gently** on each click and
    field (`meta.zoom`: `"gentle"`) or stay on the whole page (the default).

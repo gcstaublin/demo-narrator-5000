@@ -11,6 +11,7 @@ import { after, before, describe, test } from "node:test";
 import { type Rect, pauseForCamera, planCamera } from "../remotion/src/camera";
 import { planCursor } from "../remotion/src/cursor";
 import { scheduleCaption, splitCaption } from "../remotion/src/captions";
+import { evenViewport, paddingPx, resolveLook } from "../scripts/look";
 import { musicGapDb, musicVolume } from "../scripts/music";
 import { findNewViews } from "../scripts/new-views";
 import { wordsWrong } from "../scripts/wording";
@@ -999,6 +1000,89 @@ describe("recording for the camera", () => {
   });
 });
 
+describe("look", () => {
+  test("named, percentage and pixel settings all resolve", () => {
+    assert.deepEqual(["standard", "spacious", "full-bleed", undefined, "15%", 50].map(paddingPx), [96, 192, 32, 96, 144, 50]);
+    const corners = (cornerRadius?: unknown) => resolveLook({ cornerRadius }).cornerRadius;
+    assert.deepEqual(["square", "standard", "rounded", undefined, 20].map(corners), [0, 12, 32, 12, 20]);
+    // Corners don't depend on the padding.
+    assert.equal(resolveLook({ padding: "full-bleed" }).cornerRadius, 12);
+    for (const meta of [{ padding: "compact" }, { padding: "50%" }, { padding: -1 }, { cornerRadius: "round" }, { shadow: "no" }, { background: "" }]) {
+      assert.throws(() => resolveLook(meta), /must be/, JSON.stringify(meta));
+    }
+  });
+
+  test("only light backgrounds count as light", () => {
+    const light = (background: string) => resolveLook({ background }).lightBackground;
+    for (const b of ["light", "#fff", "linear-gradient(#FBD5C3, #C7C5F4)"]) assert.ok(light(b), b);
+    for (const b of ["dark", "blue-purple", "sunset", "#101820", "assets/x.png"]) assert.ok(!light(b), b);
+  });
+
+  test("the recording shape gives even padding, except on phones and tablets", () => {
+    for (const [width, height] of [[1440, 900], [1280, 800], [1920, 1080]]) {
+      for (const padding of ["standard", "spacious", "full-bleed"]) {
+        const size = evenViewport({ width, height }, padding);
+        const px = paddingPx(padding);
+        const scale = Math.min((1920 - px * 2) / size.width, (1080 - px * 2) / size.height);
+        const side = (1920 - size.width * scale) / 2;
+        const top = (1080 - size.height * scale) / 2;
+        assert.ok(Math.abs(side - top) < 2, `${width}x${height} ${padding}: ${side} vs ${top}`);
+        assert.equal(size.height % 2, 0);
+        assert.deepEqual(evenViewport(size, padding), size, "recording again changes the size");
+      }
+    }
+    for (const size of [{ width: 390, height: 844 }, { width: 1024, height: 768 }]) assert.deepEqual(evenViewport(size, "standard"), size);
+  });
+
+  test("a recording comes out evenly padded, and its look can change without recording again", async (t) => {
+    const ws = new Workspace();
+    const server = await startServer(0);
+    t.after(() => {
+      server.close();
+      ws.remove();
+    });
+    const list = (meta: object) =>
+      ws.write("steps/demo.json", {
+        meta: { env: "test", musicPath: null, captions: false, shadow: false, introTitle: "HHHHHHHHHHHH", introDurationSec: 1, ...meta },
+        steps: [{ id: "open", action: "goto", path: "/" }, { id: "pause", action: "wait" }],
+      });
+    const run = async (script: string, ...args: string[]) => {
+      const result = await ws.run(script, ["steps/demo.json", ...args]);
+      assert.equal(result.code, 0, `${script}: ${result.output.slice(-3000)}`);
+      return result.output;
+    };
+    ws.write("config/test.json", { baseUrl: server.baseUrl, viewport: { width: 1280, height: 800 } });
+    list({ background: "light" });
+    await run("tts");
+    await run("capture");
+    assert.deepEqual(ws.timing("demo").viewport, { width: 1280, height: 658 });
+    assert.doesNotMatch(await run("render", `--scale=${RENDER_SCALE}`), /recording's shape/);
+
+    const video = ws.path("output/demo/final.mp4");
+    const at = (x: number, y: number, sec: number) => colorOverTime(video, x * RENDER_SCALE, y * RENDER_SCALE, 4, FPS)[Math.round(sec * FPS)];
+    const LIGHT: Rgb = [233, 234, 237];
+    const isMargin = (color: Rgb) => color.every((v, i) => Math.abs(v - LIGHT[i]) < 8);
+    // Just outside and inside the footage, halfway along each side.
+    for (const [x, y, dx, dy] of [[96, 540, 1, 0], [1824, 540, -1, 0], [960, 96, 0, 1], [960, 984, 0, -1]]) {
+      assert.ok(isMargin(at(x - dx * 8, y - dy * 8, 1.5)), `no margin outside ${x},${y}`);
+      assert.ok(!isMargin(at(x + dx * 8, y + dy * 8, 1.5)), `no footage inside ${x},${y}`);
+    }
+    // The title is dark here: some of the pixels across it are nearly black.
+    const title = () => Array.from({ length: 30 }, (_, i) => at(900 + i * 4, 540, 0.9)[0]);
+    assert.ok(Math.min(...title()) < 90, "the title can't be read on a light background");
+
+    list({ background: "sunset", padding: "spacious" });
+    assert.match(await run("render", `--scale=${RENDER_SCALE}`), /recording's shape doesn't suit its padding/);
+    assert.ok(near(at(10, 10, 1.5), [255, 164, 91]), `background is ${at(10, 10, 1.5)}`);
+    assert.ok(Math.max(...title()) > 200, "the title isn't white on a dark background");
+
+    list({ background: "sunste" });
+    const typo = await ws.run("render", ["steps/demo.json", "--frames=0-1"]);
+    assert.notEqual(typo.code, 0);
+    assert.match(typo.output, /"sunste" isn't a named background/);
+  });
+});
+
 describe("footage frames", () => {
   test("every frame of the video shows the footage from that moment", async (t) => {
     const ws = new Workspace();
@@ -1011,7 +1095,7 @@ describe("footage frames", () => {
     writeNumberedFootage(ws.path(publicDir, "raw-capture.mp4"), VIEWPORT, footageFps, 10);
     writeNoise(ws.path(publicDir, "music-track.mp3"), [0.1, 1]);
     // One second shorter than the video, which adds a second at the end.
-    ws.write("output/demo/render-props.json", { viewport: VIEWPORT, padding: PADDING, actualDurationSec: 10 });
+    ws.write("output/demo/render-props.json", { viewport: VIEWPORT, ...resolveLook({ padding: PADDING }), actualDurationSec: 10 });
     const { code, output } = await ws.runRemotion([
       "render", "remotion/src/index.ts", "DemoVideo", "output/demo/final.mp4",
       "--props=output/demo/render-props.json", `--public-dir=${publicDir}`, `--scale=${RENDER_SCALE}`,
