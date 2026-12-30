@@ -14,6 +14,7 @@ import type { Page } from "playwright";
 import fs from "node:fs";
 import path from "node:path";
 import { demoPaths } from "./demo-paths";
+import { evenViewport, resolveLook } from "./look";
 import { Observer } from "./observe";
 import { fragileReason, listPage } from "./page-listing";
 import { type Config, loadConfig, loginCommand, openSession, requireSavedLogin } from "./session";
@@ -165,6 +166,11 @@ async function main() {
   } catch (err) {
     problems.push((err as Error).message);
   }
+  try {
+    resolveLook(meta);
+  } catch (err) {
+    problems.push((err as Error).message);
+  }
   for (const id of allowed) {
     if (!steps?.some?.((s) => s.id === id)) problems.push(`--allow names "${id}", which isn't a step`);
   }
@@ -184,8 +190,10 @@ async function main() {
   }
   requireSavedLogin(config, envName);
 
+  // The same size as the recording, as it decides what's on screen.
+  const viewport = evenViewport(meta.viewport ?? config.viewport, meta.padding);
   const { browser, context } = await openSession(config, {
-    viewport: meta.viewport ?? config.viewport,
+    viewport,
     userAgent: meta.userAgent,
   });
   context.setDefaultTimeout(FIND_TIMEOUT_MS);
@@ -214,7 +222,7 @@ async function main() {
   const signInAgain = `Sign in again with:\n  ${loginCommand(envName)}`;
 
   const started = Date.now();
-  const observer = new Observer(page, () => (Date.now() - started) / 1000, zoom, meta.viewport ?? config.viewport);
+  const observer = new Observer(page, () => (Date.now() - started) / 1000, zoom, viewport);
   let exitCode = 0;
   for (const [i, step] of steps.entries()) {
     console.log(`${i + 1}/${steps.length} ${step.id}: ${step.action} ${step.selector ?? step.path ?? ""}`);

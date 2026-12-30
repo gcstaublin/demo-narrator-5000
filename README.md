@@ -224,16 +224,16 @@ sync with each other.
 |--------------|-----------------------------------------------------|
 | `env`        | the `--env` CLI flag, or `"staging"` if neither is set — see note below |
 | `voice`      | `alloy` — or `marin` or `cedar` (OpenAI's picks for quality), `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse` |
-| `viewport`   | the env's `config/<env>.json` viewport | 
+| `viewport`   | the env's `config/<env>.json` viewport. On desktop sizes the height is adjusted for even padding (see below) |
 | `musicPath`  | auto-detects a single `.mp3`/`.wav`/`.m4a` in `assets/`, or silence if none |
 | `musicVolume` | `"standard"` — how far below the narration the music plays: `"quieter"`, `"standard"`, `"louder"`, or a number of decibels (see below) |
 | `userAgent`  | the env's `config/<env>.json` `userAgent`, or a real desktop Chrome UA (built from the actual bundled Chromium version, not a hardcoded string) |
-| `background` | a built-in dark gradient |
-| `padding`    | `96` (px inset around the footage on the output canvas) |
-| `cornerRadius` | `12` (px, on the footage's corners) |
+| `background` | `"dark"` — or `"blue-purple"`, `"sunset"`, `"light"`, a CSS color or gradient, or an image's path (see below) |
+| `padding`    | `"standard"` (10%) — or `"spacious"` (20%), `"full-bleed"` (about 3%), a percentage like `"15%"`, or a number of pixels on each side (see below) |
+| `cornerRadius` | `"standard"` (12px) — or `"square"`, `"rounded"` (32px), or a number of pixels |
 | `shadow`     | `true` (drop shadow under the footage) |
 | `zoom`       | `"off"` — or `"gentle"`, or a number up to 3, to zoom in on each click and field (see below) |
-| `captions`   | `false` — burned-in on-screen captions, timed off each step's narration. Shown one line at a time in the margin below the footage; with `padding` under about 72, the line overlaps the footage's bottom edge |
+| `captions`   | `false` — burned-in on-screen captions, timed off each step's narration. Shown one line at a time in the margin below the footage; with `padding` under about 72 pixels (`"8%"`), the line overlaps the footage's bottom edge |
 | `introTitle` / `introSubtitle` | no intro card — set `introTitle` to add one (subtitle is optional) |
 | `outroTitle` / `outroSubtitle` | no outro card — set `outroTitle` to add one (subtitle is optional) |
 | `introDurationSec` / `outroDurationSec` | `3` (seconds) — only applies if the matching card is shown |
@@ -250,10 +250,27 @@ The final video is always rendered onto a fixed 1920x1080 canvas,
 regardless of the captured viewport — the real footage is scaled (never
 cropped) to fit inside that canvas minus `padding` on each side, so it
 reads as a produced demo with room around it rather than a raw full-bleed
-screen recording. `background` accepts three kinds of value: omitted (uses
-the built-in gradient), a CSS color/gradient string (e.g. `"#101820"` or
-`"linear-gradient(...)"`), or a path to an image file on disk, which gets
-staged into the render behind the footage.
+screen recording.
+
+A `padding` percentage is how much of the video's width the left and right
+padding take up together, so `"10%"` is 5% (96 pixels) on each side. To make the
+top and bottom match the sides, desktop and laptop sizes are recorded at
+whatever height suits the padding: 1440x900 becomes 1440x740 with `"standard"`
+padding and 1440x652 with `"spacious"`. The width, and so the page's layout,
+stays the same. Phone and tablet sizes (less than 1.5 times as wide as they are
+tall, or under 600 pixels tall) are recorded exactly as given, so their padding
+isn't even.
+
+`background` is one of the names in the table, a CSS color or gradient (e.g.
+`"#101820"` or `"linear-gradient(...)"`), or a path to an image file. On a light
+background, title cards get dark text and the shadow is softer. That goes by the
+hex colors in the CSS, so an image, or a color written another way, counts as
+dark.
+
+`background`, `padding`, `cornerRadius` and `shadow` are read from the step list
+at render time, so changing them only takes `npm run render`. The exception is
+even padding: after changing `padding`, the sides won't match the top and bottom
+until you run `npm run tts` and `npm run capture` again. The render says so.
 
 Viewport is a per-demo decision more than a per-environment one — the same
 staging environment might back both a desktop demo and a phone-sized one —
@@ -339,6 +356,7 @@ target, even with a slow page load, a button that's slow to enable, and a
 field that never stops moving. It also checks that text is typed at a readable
 speed and ends up right in different kinds of field, that captions don't cover
 the footage, that music plays the set distance below the voice, that the
+padding is even on every side, that the
 camera zooms in on the right thing without leaving the page, that a failed
 narration run leaves the previous one intact, that unchanged narration is
 reused, that two demos made at the same time stay separate, and that
@@ -370,6 +388,7 @@ the run as `failed-test-video`.
 - `scripts/capture.ts` — Playwright runner, paced to narration timing.
 - `scripts/music.ts` — how loud the music plays, given the track and narration; `scripts/music-volume.ts` runs it for `npm run render`.
 - `scripts/sync-mark.ts` — lines the recording up with the clock, using a flash that's trimmed off again.
+- `scripts/look.ts` — the named backgrounds, padding and corners, and the recording shape that suits the padding; `scripts/look-settings.ts` runs it for `npm run render`.
 - `scripts/observe.ts` — notes where and when each step acts, for the cursor and camera, and pauses for them; shared by the recording and the rehearsal.
 - `scripts/typing.ts` — how fast `fill` steps type.
 - `scripts/zoom.ts` — the camera zoom settings; `scripts/new-views.ts` finds new pages in the footage, and `remotion/src/camera.ts` plans the movement (and `remotion/src/cursor.ts` the cursor's).

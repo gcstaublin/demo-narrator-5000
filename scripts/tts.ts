@@ -22,6 +22,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import "dotenv/config";
 import { demoPaths } from "./demo-paths";
+import { resolveLook } from "./look";
 import { DEFAULT_VOICE, SAMPLE_RATE, SPEECH_VERSION, speak, transcribe, voiceProblem } from "./speech";
 import { wordsWrong } from "./wording";
 
@@ -84,12 +85,11 @@ type Meta = {
   // see scripts/music-volume.ts. "quieter", "standard", "louder" or a number.
   musicVolume?: string | number;
   userAgent?: string;
-  // Screen-Studio-style frame around the real footage — see
-  // remotion/src/Composition.tsx and README.md's meta table for the
-  // resolution rules (omitted / CSS string / file path).
+  // Not kept in timing.json — render reads these straight from the step list,
+  // see scripts/look.ts for the named settings and other values each accepts.
   background?: string;
-  padding?: number;
-  cornerRadius?: number;
+  padding?: string | number;
+  cornerRadius?: string | number;
   shadow?: boolean;
   // Burned-in captions under the footage, timed off the same per-step
   // narration windows as the audio. Off by default — see README.md's
@@ -193,6 +193,7 @@ async function main() {
   const voice = meta.voice ?? DEFAULT_VOICE;
   const problem = voiceProblem(voice);
   if (problem) throw new Error(problem);
+  resolveLook(meta); // refuses a mistake before any narration is paid for
 
   console.log(`Voice: ${voice}${meta.voice ? "" : " (default — set meta.voice in the step list to override)"}`);
 
@@ -273,10 +274,6 @@ async function main() {
         viewport: meta.viewport,
         musicPath: meta.musicPath,
         userAgent: meta.userAgent,
-        background: meta.background,
-        padding: meta.padding,
-        cornerRadius: meta.cornerRadius,
-        shadow: meta.shadow,
         captions: meta.captions ?? false,
         introTitle,
         introSubtitle: meta.introSubtitle,

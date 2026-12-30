@@ -26,11 +26,6 @@ const FPS = 30;
 const CANVAS_WIDTH = 1920;
 const CANVAS_HEIGHT = 1080;
 
-// Used when a step list doesn't set meta.background — pure CSS, no asset
-// file needed for the default case.
-const DEFAULT_BACKGROUND =
-  "linear-gradient(160deg, #2B2E36 0%, #14151A 100%)";
-
 // capture.ts writes back the viewport it actually recorded at — this is a
 // fallback only for timing.json files produced before that existed.
 const FALLBACK_WIDTH = 1440;
@@ -50,11 +45,13 @@ export const DemoComposite: React.FC<Timing> = (timing) => {
 
   const contentWidth = timing.viewport?.width ?? FALLBACK_WIDTH;
   const contentHeight = timing.viewport?.height ?? FALLBACK_HEIGHT;
-  const padding = timing.padding ?? 96;
-  const cornerRadius = timing.cornerRadius ?? 12;
-  const shadow = timing.shadow ?? true;
+  // Resolved from the step list's meta by scripts/look.ts.
+  const { padding, cornerRadius, shadow, background } = timing;
+  const lightBackground = timing.lightBackground ?? false;
   const backgroundImageStaged = timing.backgroundImageStaged ?? false;
-  const background = timing.background;
+  if (!backgroundImageStaged && background && !CSS.supports("background", background)) {
+    throw new Error(`meta.background "${background}" isn't a named background, a CSS colour or gradient, or a file that exists.`);
+  }
   // Resolved once by tts.ts into timing.json from meta.captions (default
   // false) — see README.md's meta table and CLAUDE.md's demo Q&A checklist.
   const showCaptions = timing.captions ?? false;
@@ -130,7 +127,7 @@ export const DemoComposite: React.FC<Timing> = (timing) => {
           style={{ width: "100%", height: "100%", objectFit: "cover" }}
         />
       ) : (
-        <AbsoluteFill style={{ background: background ?? DEFAULT_BACKGROUND }} />
+        <AbsoluteFill style={{ background }} />
       )}
 
       {/* Also spans the full video, unlike narration, so it doesn't cut in
@@ -143,6 +140,7 @@ export const DemoComposite: React.FC<Timing> = (timing) => {
             title={introTitle}
             subtitle={introSubtitle}
             logoStaged={logoStaged}
+            lightBackground={lightBackground}
           />
         </Sequence>
       )}
@@ -161,7 +159,7 @@ export const DemoComposite: React.FC<Timing> = (timing) => {
             height: scaledHeight,
             borderRadius: cornerRadius,
             overflow: "hidden",
-            boxShadow: shadow ? "0 40px 80px rgba(0, 0, 0, 0.45)" : undefined,
+            boxShadow: shadow ? `0 40px 80px rgba(0, 0, 0, ${lightBackground ? 0.2 : 0.45})` : undefined,
           }}
         >
           {/* Not <Video>: that seeks a real <video> element, and Chrome can
@@ -226,6 +224,7 @@ export const DemoComposite: React.FC<Timing> = (timing) => {
             title={outroTitle}
             subtitle={outroSubtitle}
             logoStaged={logoStaged}
+            lightBackground={lightBackground}
           />
         </Sequence>
       )}
@@ -268,8 +267,10 @@ const TitleCard: React.FC<{
   title: string;
   subtitle?: string;
   logoStaged: boolean;
-}> = ({ title, subtitle, logoStaged }) => {
+  lightBackground: boolean;
+}> = ({ title, subtitle, logoStaged, lightBackground }) => {
   const frame = useCurrentFrame();
+  const textColor = lightBackground ? "20, 21, 26" : "245, 245, 243";
   const opacity = interpolate(frame, [0, FADE_IN_FRAMES], [0, 1], {
     extrapolateRight: "clamp",
   });
@@ -294,7 +295,7 @@ const TitleCard: React.FC<{
             borderRadius: "50%",
             overflow: "hidden",
             marginBottom: 28,
-            border: "2px solid rgba(245, 245, 243, 0.35)",
+            border: `2px solid rgba(${textColor}, 0.35)`,
             boxShadow: "0 8px 24px rgba(0, 0, 0, 0.35)",
           }}
         >
@@ -306,7 +307,7 @@ const TitleCard: React.FC<{
       )}
       <div
         style={{
-          color: "#F5F5F3",
+          color: `rgb(${textColor})`,
           fontFamily: "'Inter', 'Helvetica Neue', sans-serif",
           fontSize: 56,
           fontWeight: 700,
@@ -319,7 +320,7 @@ const TitleCard: React.FC<{
       {subtitle && (
         <div
           style={{
-            color: "rgba(245, 245, 243, 0.7)",
+            color: `rgba(${textColor}, 0.7)`,
             fontFamily: "'Inter', 'Helvetica Neue', sans-serif",
             fontSize: 26,
             fontWeight: 400,

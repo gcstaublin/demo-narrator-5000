@@ -120,22 +120,14 @@ MUSIC_GAIN=$(tsx scripts/music-volume.ts "$STEP_FILE" "$TIMING" "$PUBLIC/music-t
 # The camera zoom, from meta.zoom and any step's own zoom.
 ZOOM=$(tsx scripts/zoom-settings.ts "$STEP_FILE" "$TIMING" "$PUBLIC/raw-capture.mp4")
 
-# meta.background (resolved by tts.ts into timing.json) is a single string
-# with three meanings, mirroring meta.musicPath's resolution above:
-#   - key absent, or set but not an existing file -> treated as a CSS value
-#     (or the composition's own default) by Composition.tsx directly; no
-#     staging needed
-#   - set to a path that exists on disk -> stage it as an image and flip
-#     backgroundImageStaged so Composition.tsx knows to render it
-# Composition.tsx can't do this file-existence check itself — it renders
-# inside headless Chromium, not Node — so the decision is made once, here,
-# and passed on in render-props.json.
+# Padding, corners, shadow and background, from the step list's meta. If the
+# background is an image, it's staged here for Composition.tsx, which renders
+# inside headless Chromium and can't read other files.
+# Not "export LOOK=$(...)", which would hide a failure.
+LOOK=$(tsx scripts/look-settings.ts "$STEP_FILE" "$TIMING")
+export LOOK
 BACKGROUND_IMAGE_STAGED="false"
-BG_PATH=$(node -e "
-  const fs = require('fs');
-  const t = JSON.parse(fs.readFileSync(process.env.TIMING, 'utf-8'));
-  if (t.background && fs.existsSync(t.background)) process.stdout.write(t.background);
-")
+BG_PATH=$(node -e "process.stdout.write(JSON.parse(process.env.LOOK).imagePath)")
 if [ -n "$BG_PATH" ]; then
   echo "Using background image from meta.background: ${BG_PATH}"
   ffmpeg -y -i "$BG_PATH" "$PUBLIC/background.png"
@@ -145,9 +137,7 @@ fi
 # meta.logoPath (resolved by tts.ts into timing.json), shown on the
 # intro/outro title cards. Explicit-path-only, unlike meta.background —
 # no CSS-string alternative, so there's nothing to fall back to besides
-# "no logo." Same reasoning as meta.background for why staging happens
-# here rather than in Composition.tsx: that renders inside headless
-# Chromium, not Node, so it can't check file existence itself.
+# "no logo."
 LOGO_STAGED="false"
 LOGO_PATH=$(node -e "
   const fs = require('fs');
@@ -163,6 +153,8 @@ fi
 node -e "
   const fs = require('fs');
   const t = JSON.parse(fs.readFileSync(process.env.TIMING, 'utf-8'));
+  const { imagePath, ...look } = JSON.parse(process.env.LOOK);
+  Object.assign(t, look);
   t.backgroundImageStaged = ${BACKGROUND_IMAGE_STAGED};
   t.logoStaged = ${LOGO_STAGED};
   t.musicGain = ${MUSIC_GAIN};
