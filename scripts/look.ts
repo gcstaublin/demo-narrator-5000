@@ -31,9 +31,11 @@ const BACKGROUNDS: Record<string, string> = {
 
 // Average brightness (0 to 1) from which white text gets hard to read.
 const LIGHT_FROM = 0.6;
-// Desktop and laptop screens are at least this much wider than tall. Phones and
-// tablets aren't, and there the shape is part of what's being shown.
+// Desktop and laptop screens are at least this much wider than tall, and this
+// tall. Phones (even sideways) and tablets aren't, and there the shape is part
+// of what's being shown.
 const DESKTOP_RATIO = 1.5;
+const DESKTOP_MIN_HEIGHT = 600;
 
 const names = (presets: Record<string, unknown>) => Object.keys(presets).map((p) => `"${p}"`).join(", ");
 
@@ -88,12 +90,13 @@ export function resolveLook(meta: any = {}) {
 /**
  * The size to record at so that the padding comes out the same on every side.
  * Only the height changes, so the page keeps the layout it has at that width.
- * Phone and tablet sizes are left as they are.
+ * Phone and tablet sizes are left as they are. Pass the size that was asked
+ * for: with a lot of padding, the result can be too short to look like a desktop.
  */
 export function evenViewport(viewport: Size, padding: unknown): Size {
   const px = paddingPx(padding);
   const { width, height } = viewport;
-  if (width / height < DESKTOP_RATIO) return viewport;
+  if (width / height < DESKTOP_RATIO || height < DESKTOP_MIN_HEIGHT) return viewport;
   // Even, because the video format needs it.
   const even = 2 * Math.round((width * (CANVAS_HEIGHT - px * 2)) / (CANVAS_WIDTH - px * 2) / 2);
   return { width, height: even };

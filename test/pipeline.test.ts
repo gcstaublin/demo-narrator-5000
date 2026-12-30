@@ -1031,7 +1031,9 @@ describe("look", () => {
         assert.deepEqual(evenViewport(size, padding), size, "recording again changes the size");
       }
     }
-    for (const size of [{ width: 390, height: 844 }, { width: 1024, height: 768 }]) assert.deepEqual(evenViewport(size, "standard"), size);
+    for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }, { width: 1024, height: 768 }]) {
+      for (const padding of ["standard", "spacious", "full-bleed"]) assert.deepEqual(evenViewport(size, padding), size);
+    }
   });
 
   test("a recording comes out evenly padded, and its look can change without recording again", async (t) => {
@@ -1052,6 +1054,14 @@ describe("look", () => {
       return result.output;
     };
     ws.write("config/test.json", { baseUrl: server.baseUrl, viewport: { width: 1280, height: 800 } });
+    // Recorded less than 600 tall, but still known to be a desktop.
+    list({ padding: "spacious" });
+    await run("tts");
+    await run("capture");
+    assert.deepEqual(ws.timing("demo").viewport, { width: 1280, height: 580 });
+    list({ padding: "standard" });
+    assert.match(await run("render", "--frames=0-1"), /recording's shape doesn't suit its padding/);
+
     list({ background: "light" });
     await run("tts");
     await run("capture");

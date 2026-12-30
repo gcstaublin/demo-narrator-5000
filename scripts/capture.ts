@@ -69,7 +69,9 @@ async function main() {
   // demo wants an iPhone-sized capture) more than an environment one (this
   // env is normally viewed on desktop). Falling back to config.viewport
   // keeps existing step lists working unchanged.
-  const chosen = timing?.viewport ?? config.viewport;
+  // askedViewport is only there if this narration was recorded before, when
+  // viewport became the size it was recorded at.
+  const chosen = timing?.askedViewport ?? timing?.viewport ?? config.viewport;
   const viewport = evenViewport(chosen, data.meta?.padding);
   console.log(
     `Viewport: ${viewport.width}x${viewport.height}${timing?.viewport ? "" : " (from config — set meta.viewport in the step list to override)"}`
@@ -197,7 +199,7 @@ async function main() {
   fs.writeFileSync(
     timingPath,
     JSON.stringify(
-      { ...(timing ?? { totalDurationSec: 0, steps: [] }), viewport, actualDurationSec, footageStartSec: footageStart.sec },
+      { ...(timing ?? { totalDurationSec: 0, steps: [] }), viewport, askedViewport: chosen, actualDurationSec, footageStartSec: footageStart.sec },
       null,
       2
     )

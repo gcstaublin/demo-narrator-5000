@@ -258,7 +258,8 @@ top and bottom match the sides, desktop and laptop sizes are recorded at
 whatever height suits the padding: 1440x900 becomes 1440x740 with `"standard"`
 padding and 1440x652 with `"spacious"`. The width, and so the page's layout,
 stays the same. Phone and tablet sizes (less than 1.5 times as wide as they are
-tall) are recorded exactly as given, so their sides stay wider.
+tall, or under 600 pixels tall) are recorded exactly as given, so their padding
+isn't even.
 
 `background` is one of the names in the table, a CSS color or gradient (e.g.
 `"#101820"` or `"linear-gradient(...)"`), or a path to an image file. On a light

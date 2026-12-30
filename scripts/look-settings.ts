@@ -13,8 +13,9 @@ try {
   // meta.musicVolume: trying another look should only take a new render.
   const { meta } = read(stepFile);
   const look = resolveLook(meta);
-  const { viewport } = read(timingFile);
-  if (viewport && Math.abs(evenViewport(viewport, look.padding).height - viewport.height) > 2) {
+  // Recordings made before askedViewport existed were made at the size asked for.
+  const { viewport, askedViewport = viewport } = read(timingFile);
+  if (viewport && Math.abs(evenViewport(askedViewport, look.padding).height - viewport.height) > 2) {
     console.error(
       `Note: this recording's shape doesn't suit its padding, so the sides won't match the top and bottom. ` +
         `To even them out, run npm run tts and npm run capture again (unchanged narration is reused).`
